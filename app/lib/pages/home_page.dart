@@ -2,9 +2,11 @@ import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
+import 'package:localsend_app/chat/chat_provider.dart';
 import 'package:localsend_app/config/init.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
+import 'package:localsend_app/pages/chat/chat_tab.dart';
 import 'package:localsend_app/pages/home_page_controller.dart';
 import 'package:localsend_app/pages/tabs/receive_tab.dart';
 import 'package:localsend_app/pages/tabs/send_tab.dart';
@@ -20,6 +22,7 @@ import 'package:refena_flutter/refena_flutter.dart';
 enum HomeTab {
   receive(Icons.wifi),
   send(Icons.send),
+  chat(Icons.chat),
   settings(Icons.settings)
   ;
 
@@ -33,6 +36,8 @@ enum HomeTab {
         return t.receiveTab.title;
       case HomeTab.send:
         return t.sendTab.title;
+      case HomeTab.chat:
+        return 'Chat';
       case HomeTab.settings:
         return t.settingsTab.title;
     }
@@ -66,6 +71,8 @@ class _HomePageState extends State<HomePage> with Refena {
     ensureRef((ref) async {
       ref.redux(homePageControllerProvider).dispatch(ChangeTabAction(widget.initialTab));
       await postInit(context, ref, widget.appStart);
+      // Listen for family chat messages for as long as the app runs.
+      await ref.notifier(chatProvider).start();
     });
   }
 
@@ -149,6 +156,7 @@ class _HomePageState extends State<HomePage> with Refena {
                       children: const [
                         ReceiveTab(),
                         SendTab(),
+                        ChatTab(),
                         SettingsTab(),
                       ],
                     ),
