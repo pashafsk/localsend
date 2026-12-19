@@ -27,6 +27,12 @@ class ForegroundService {
   static String? _lastTitle;
   static String? _lastText;
 
+  /// Family Chat: keep the service (and so the chat server) alive while the app runs,
+  /// so messages arrive with the screen off. Transfers then share the same notification.
+  static bool _keepAlive = false;
+  static String _idleTitle = 'Family Chat';
+  static String _idleText = 'Ready to receive messages';
+
   /// The service exists on Android only. On iOS the app keeps running in the background anyway,
   /// and on desktop there is nothing to keep alive.
   static bool get _isSupported => defaultTargetPlatform == TargetPlatform.android;
@@ -52,6 +58,7 @@ class ForegroundService {
     required String channelName,
     required String title,
     required String text,
+    List<ForegroundServiceTypes> serviceTypes = const [ForegroundServiceTypes.dataSync],
   }) {
     if (!_isSupported) {
       return;
@@ -70,7 +77,7 @@ class ForegroundService {
 
       final result = await FlutterForegroundTask.startService(
         serviceId: _serviceId,
-        serviceTypes: const [ForegroundServiceTypes.dataSync],
+        serviceTypes: serviceTypes,
         notificationTitle: title,
         notificationText: text,
       );
@@ -121,9 +128,37 @@ class ForegroundService {
     });
   }
 
+  /// Starts the service permanently (until the app is closed) with a quiet notification.
+  static void keepAlive({required String channelName, required String title, required String text}) {
+    _keepAlive = true;
+    _idleTitle = title;
+    _idleText = text;
+    // remoteMessaging has no daily time limit (dataSync is capped at 6 h/day on Android 15+).
+    start(
+      channelName: channelName,
+      title: title,
+      text: text,
+      serviceTypes: const [ForegroundServiceTypes.remoteMessaging, ForegroundServiceTypes.dataSync],
+    );
+  }
+
   /// Stops the service and removes the notification. Does nothing if it is not running.
+  /// With [keepAlive] active, the notification returns to its idle text instead.
   static void stop() {
     if (!_isSupported) {
+      return;
+    }
+
+    if (_keepAlive) {
+      _lastUpdate = null;
+      _lastTitle = _idleTitle;
+      _lastText = _idleText;
+      _queue.add(() async {
+        if (!_running) {
+          return;
+        }
+        await FlutterForegroundTask.updateService(notificationTitle: _idleTitle, notificationText: _idleText);
+      });
       return;
     }
 

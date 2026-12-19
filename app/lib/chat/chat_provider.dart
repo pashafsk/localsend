@@ -5,7 +5,10 @@ import 'dart:io';
 import 'package:localsend_app/chat/chat_crypto.dart';
 import 'package:localsend_app/chat/chat_models.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:localsend_isolates/model/device.dart';
+import 'package:localsend_isolates/util/foreground_service.dart';
 import 'package:logging/logging.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -26,6 +29,7 @@ const _maxBodyBytes = 12 * 1024 * 1024;
 const _announcePort = 53321;
 final _announceGroup = InternetAddress('224.0.0.169');
 const _uuid = Uuid();
+const _nativeChannel = MethodChannel('org.localsend.localsend_app/localsend');
 
 /// Family Chat: end-to-end encrypted messaging between devices on the same
 /// network. LocalSend's discovery finds the devices; everything after that
@@ -40,6 +44,9 @@ class ChatService extends Notifier<ChatState> {
   RawDatagramSocket? _udp;
   Timer? _presenceTimer;
   bool _sweeping = false;
+
+  /// The chat currently on screen, so it does not also raise a notification.
+  String? openChatId;
 
   @override
   ChatState init() => const ChatState(conversations: {}, nearby: {}, myId: null, myPublicKey: null, serverRunning: false);
@@ -79,6 +86,10 @@ class ChatService extends Notifier<ChatState> {
       state = state.copyWith(serverRunning: true);
       _logger.info('Family Chat listening on $familyChatPort as ${_crypto!.id}');
       await _startAnnouncer();
+      if (Platform.isAndroid) {
+        // Keeps the app alive with the screen off so messages keep arriving.
+        ForegroundService.keepAlive(channelName: 'Family Chat running', title: 'Family Chat', text: 'Ready to receive messages');
+      }
       _presenceTimer ??= Timer.periodic(const Duration(seconds: 40), (_) => unawaited(discover(full: false)));
       unawaited(discover());
       server.listen(
@@ -261,6 +272,52 @@ class ChatService extends Notifier<ChatState> {
         message: ChatMessage(id: id, fromMe: false, text: text, imagePath: imagePath, sentAt: sentAt, status: ChatMessageStatus.received),
         countUnread: true,
       );
+      _notify(opened.senderId, alias ?? 'Family Chat', imagePath != null && text.isEmpty ? '📷 Photo' : text);
+    } else if (type == 'gupdate') {
+      await _acceptGroup(payload['group'] as Map<String, dynamic>?, opened.senderId);
+    } else if (type == 'gmsg') {
+      final key = await _acceptGroup(payload['group'] as Map<String, dynamic>?, opened.senderId);
+      if (key == null) {
+        return;
+      }
+      final id = payload['id'] as String;
+      final text = (payload['text'] as String?) ?? '';
+      final sentAt = DateTime.tryParse(payload['sentAt'] as String? ?? '') ?? DateTime.now();
+      String? imagePath;
+      final imageB64 = payload['image'] as String?;
+      if (imageB64 != null) {
+        imagePath = await _saveImage(id, base64Decode(imageB64));
+      }
+      if (text.isEmpty && imagePath == null) {
+        return;
+      }
+      final senderName = alias ?? 'Member';
+      _appendMessage(
+        key,
+        ChatMessage(
+          id: id,
+          fromMe: false,
+          text: text,
+          imagePath: imagePath,
+          sentAt: sentAt,
+          status: ChatMessageStatus.received,
+          senderId: opened.senderId,
+          senderAlias: senderName,
+        ),
+        countUnread: true,
+      );
+      final groupName = state.conversations[key]?.peerAlias ?? 'Group';
+      _notify(key, groupName, '$senderName: ${imagePath != null && text.isEmpty ? '📷 Photo' : text}');
+    } else if (type == 'gleave') {
+      final key = 'g:${payload['group']}';
+      final g = state.conversations[key];
+      if (g != null && g.members.any((m) => m.id == opened.senderId)) {
+        _put(g.copyWith(members: g.members.where((m) => m.id != opened.senderId).toList()));
+      }
+    } else if (type == 'gdelete') {
+      final key = 'g:${payload['group']}';
+      final ids = ((payload['ids'] as List?) ?? const []).cast<String>().toSet();
+      _removeMessages(key, (m) => !m.fromMe && m.senderId == opened.senderId && ids.contains(m.id));
     } else if (type == 'delete') {
       // "Delete for everyone": only messages the sender wrote can be removed.
       final ids = ((payload['ids'] as List?) ?? const []).cast<String>().toSet();
@@ -269,6 +326,226 @@ class ChatService extends Notifier<ChatState> {
       final ids = ((payload['ids'] as List?) ?? const []).cast<String>().toSet();
       _updateMessages(opened.senderId, (m) => m.fromMe && ids.contains(m.id) ? m.copyWith(status: ChatMessageStatus.read) : m);
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Groups
+  // ---------------------------------------------------------------------------
+
+  /// Validates a group description from [senderId] and stores it.
+  /// Returns the conversation key ("g:<id>"), or null if it is not acceptable.
+  Future<String?> _acceptGroup(Map<String, dynamic>? info, String senderId) async {
+    if (info == null) {
+      return null;
+    }
+    final gid = info['id'] as String?;
+    final name = ((info['name'] as String?) ?? 'Group').trim();
+    if (gid == null || gid.isEmpty) {
+      return null;
+    }
+    final members = <GroupMember>[];
+    for (final raw in (info['members'] as List?) ?? const []) {
+      final m = Map<String, dynamic>.from(raw as Map);
+      final pub = m['publicKey'] as String?;
+      if (pub == null) {
+        continue;
+      }
+      try {
+        if (base64Decode(pub).length != 32) {
+          continue;
+        }
+      } catch (_) {
+        continue;
+      }
+      // Ids are always derived from the key, never taken from the message.
+      members.add(GroupMember(id: await ChatCrypto.idForPublicKey(pub), publicKey: pub, alias: (m['alias'] as String?) ?? 'Member'));
+    }
+    final ids = members.map((m) => m.id).toSet();
+    if (!ids.contains(state.myId) || !ids.contains(senderId)) {
+      return null;
+    }
+    final key = 'g:$gid';
+    final existing = state.conversations[key];
+    if (existing != null) {
+      // Only existing members may change a group.
+      if (!existing.members.any((m) => m.id == senderId)) {
+        return null;
+      }
+      _put(existing.copyWith(peerAlias: name.isEmpty ? existing.peerAlias : name, members: members));
+    } else {
+      _put(
+        Conversation(
+          peerId: key,
+          peerPublicKey: '',
+          peerAlias: name.isEmpty ? 'Group' : name,
+          lastHost: null,
+          messages: const [],
+          unread: 0,
+          verified: false,
+          isGroup: true,
+          members: members,
+        ),
+      );
+    }
+    return key;
+  }
+
+  Map<String, dynamic> _groupInfo(Conversation g) => {
+    'id': g.peerId.substring(2),
+    'name': g.peerAlias,
+    'members': g.members.map((m) => m.toJson()).toList(),
+  };
+
+  GroupMember? _memberFor(String id) {
+    final c = state.conversations[id];
+    if (c != null && !c.isGroup) {
+      return GroupMember(id: id, publicKey: c.peerPublicKey, alias: c.peerAlias);
+    }
+    final p = state.nearby[id];
+    if (p != null) {
+      return GroupMember(id: id, publicKey: p.publicKey, alias: p.alias);
+    }
+    return null;
+  }
+
+  /// People who can be added to a group: everyone we chat with or see nearby.
+  List<GroupMember> get groupCandidates {
+    final byId = <String, GroupMember>{};
+    for (final c in state.conversations.values) {
+      if (!c.isGroup) {
+        byId[c.peerId] = GroupMember(id: c.peerId, publicKey: c.peerPublicKey, alias: c.peerAlias);
+      }
+    }
+    for (final p in state.nearby.values) {
+      byId.putIfAbsent(p.id, () => GroupMember(id: p.id, publicKey: p.publicKey, alias: p.alias));
+    }
+    return byId.values.toList()..sort((a, b) => a.alias.compareTo(b.alias));
+  }
+
+  /// Creates a group with [memberIds] (plus this device) and tells everyone.
+  Future<String?> createGroup(String name, Iterable<String> memberIds) async {
+    final myId = state.myId;
+    final myKey = state.myPublicKey;
+    if (myId == null || myKey == null) {
+      return null;
+    }
+    final members = <GroupMember>[
+      GroupMember(id: myId, publicKey: myKey, alias: _myAlias),
+      for (final id in memberIds) ?_memberFor(id),
+    ];
+    final key = 'g:${_uuid.v4()}';
+    final group = Conversation(
+      peerId: key,
+      peerPublicKey: '',
+      peerAlias: name.trim().isEmpty ? 'Family' : name.trim(),
+      lastHost: null,
+      messages: const [],
+      unread: 0,
+      verified: false,
+      isGroup: true,
+      members: members,
+    );
+    _put(group);
+    unawaited(_broadcastGroupUpdate(group));
+    return key;
+  }
+
+  /// Adds people to a group and tells everyone (new members get the group too).
+  Future<void> addGroupMembers(String key, Iterable<String> memberIds) async {
+    final g = state.conversations[key];
+    if (g == null || !g.isGroup) {
+      return;
+    }
+    final existing = g.members.map((m) => m.id).toSet();
+    final added = [for (final id in memberIds) if (!existing.contains(id)) ?_memberFor(id)];
+    if (added.isEmpty) {
+      return;
+    }
+    final updated = g.copyWith(members: [...g.members, ...added]);
+    _put(updated);
+    await _broadcastGroupUpdate(updated);
+  }
+
+  /// Leaves a group: removes it here and tells the others to drop this device.
+  Future<void> leaveGroup(String key) async {
+    final g = state.conversations[key];
+    if (g == null || !g.isGroup) {
+      return;
+    }
+    final payload = {'type': 'gleave', 'group': key.substring(2), 'alias': _myAlias};
+    for (final m in g.members.where((m) => m.id != state.myId)) {
+      unawaited(_sendTo(m.publicKey, _hostFor(m.id), payload));
+    }
+    deleteConversation(key);
+  }
+
+  Future<void> _broadcastGroupUpdate(Conversation g) async {
+    final payload = {'type': 'gupdate', 'group': _groupInfo(g), 'alias': _myAlias};
+    await Future.wait([
+      for (final m in g.members)
+        if (m.id != state.myId) _sendTo(m.publicKey, _hostFor(m.id), payload),
+    ]);
+  }
+
+  Future<void> _deliverGroup(String key, ChatMessage message) async {
+    final g = state.conversations[key];
+    if (g == null) {
+      return;
+    }
+    final others = g.members.where((m) => m.id != state.myId).toList();
+    final targets = message.pendingFor.isNotEmpty ? others.where((m) => message.pendingFor.contains(m.id)).toList() : others;
+    _setStatus(key, message.id, ChatMessageStatus.sending);
+
+    final payload = <String, dynamic>{
+      'type': 'gmsg',
+      'group': _groupInfo(g),
+      'id': message.id,
+      'text': message.text,
+      'sentAt': message.sentAt.toIso8601String(),
+      'alias': _myAlias,
+    };
+    if (message.imagePath != null) {
+      try {
+        payload['image'] = base64Encode(await File(message.imagePath!).readAsBytes());
+      } catch (e) {
+        _logger.warning('Photo missing: $e');
+      }
+    }
+
+    final results = await Future.wait(targets.map((m) async => (m.id, await _sendTo(m.publicKey, _hostFor(m.id), payload))));
+    final still = [for (final r in results) if (!r.$2) r.$1];
+    _updateMessages(key, (m) {
+      if (m.id != message.id) {
+        return m;
+      }
+      return m.copyWith(pendingFor: still, status: still.isEmpty ? ChatMessageStatus.delivered : ChatMessageStatus.failed);
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Notifications
+  // ---------------------------------------------------------------------------
+
+  void _notify(String chatKey, String title, String body) {
+    if (!Platform.isAndroid) {
+      return;
+    }
+    final visible = WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    if (visible && openChatId == chatKey) {
+      return; // They are looking at it.
+    }
+    unawaited(
+      _nativeChannel
+          .invokeMethod<void>('showChatNotification', {'tag': chatKey, 'title': title, 'body': body})
+          .catchError((Object e) => _logger.info('Notification failed: $e')),
+    );
+  }
+
+  void cancelNotification(String chatKey) {
+    if (!Platform.isAndroid) {
+      return;
+    }
+    unawaited(_nativeChannel.invokeMethod<void>('cancelChatNotification', {'tag': chatKey}).catchError((Object _) {}));
   }
 
   // ---------------------------------------------------------------------------
@@ -579,12 +856,22 @@ class ChatService extends Notifier<ChatState> {
       return;
     }
     _put(conversation.copyWith(messages: [...conversation.messages, message]));
-    await _deliver(peerId, message);
+    if (conversation.isGroup) {
+      await _deliverGroup(peerId, message);
+    } else {
+      await _deliver(peerId, message);
+    }
   }
 
   Future<void> retry(String peerId, String messageId) async {
-    final message = state.conversations[peerId]?.messages.where((m) => m.id == messageId).firstOrNull;
-    if (message != null) {
+    final conversation = state.conversations[peerId];
+    final message = conversation?.messages.where((m) => m.id == messageId).firstOrNull;
+    if (conversation == null || message == null) {
+      return;
+    }
+    if (conversation.isGroup) {
+      await _deliverGroup(peerId, message);
+    } else {
       await _deliver(peerId, message);
     }
   }
@@ -620,6 +907,12 @@ class ChatService extends Notifier<ChatState> {
         await _deliver(peerId, message);
       }
       await sendReadReceipts(peerId);
+      // Group messages still waiting for this member.
+      for (final g in state.conversations.values.where((c) => c.isGroup).toList()) {
+        for (final m in g.messages.where((m) => m.fromMe && m.pendingFor.contains(peerId)).toList()) {
+          await _deliverGroup(g.peerId, m);
+        }
+      }
     } finally {
       _resendingTo.remove(peerId);
     }
@@ -634,6 +927,10 @@ class ChatService extends Notifier<ChatState> {
     if (conversation.unread > 0) {
       _put(conversation.copyWith(unread: 0));
     }
+    cancelNotification(peerId);
+    if (conversation.isGroup) {
+      return; // Groups show delivery ticks only.
+    }
     final ids = conversation.messages.where((m) => !m.fromMe && !m.readAcked).map((m) => m.id).toList();
     if (ids.isEmpty) {
       return;
@@ -646,19 +943,26 @@ class ChatService extends Notifier<ChatState> {
   }
 
   Future<bool> _sendPayload(String peerId, Map<String, dynamic> payload) async {
-    final crypto = _crypto;
     final conversation = state.conversations[peerId];
-    if (crypto == null || conversation == null) {
+    if (conversation == null || conversation.isGroup) {
       return false;
     }
-    final host = state.nearby[peerId]?.host ?? conversation.lastHost;
-    if (host == null) {
+    return _sendTo(conversation.peerPublicKey, _hostFor(peerId), payload);
+  }
+
+  String? _hostFor(String peerId) => state.nearby[peerId]?.host ?? state.conversations[peerId]?.lastHost;
+
+  /// Encrypts [payload] for [publicKey] and posts it to [host].
+  Future<bool> _sendTo(String publicKey, String? host, Map<String, dynamic> payload) async {
+    final crypto = _crypto;
+    if (crypto == null || host == null || publicKey.isEmpty) {
       return false;
     }
+    final peerId = host;
 
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
     try {
-      final envelope = await crypto.seal(conversation.peerPublicKey, utf8.encode(jsonEncode(payload)));
+      final envelope = await crypto.seal(publicKey, utf8.encode(jsonEncode(payload)));
       final request = await client.postUrl(Uri(scheme: 'http', host: host, port: familyChatPort, path: _envelopePath));
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode(envelope));
@@ -697,7 +1001,15 @@ class ChatService extends Notifier<ChatState> {
   /// device to remove them (only possible for messages this device sent).
   Future<bool> deleteMessages(String peerId, Set<String> ids, {bool forEveryone = false}) async {
     var remoteOk = true;
-    if (forEveryone) {
+    final conversation = state.conversations[peerId];
+    if (forEveryone && conversation != null && conversation.isGroup) {
+      final payload = {'type': 'gdelete', 'group': peerId.substring(2), 'ids': ids.toList(), 'alias': _myAlias};
+      final results = await Future.wait([
+        for (final m in conversation.members)
+          if (m.id != state.myId) _sendTo(m.publicKey, _hostFor(m.id), payload),
+      ]);
+      remoteOk = results.every((ok) => ok);
+    } else if (forEveryone) {
       remoteOk = await _sendPayload(peerId, {'type': 'delete', 'ids': ids.toList(), 'alias': _myAlias});
     }
     _removeMessages(peerId, (m) => ids.contains(m.id));
@@ -770,6 +1082,19 @@ class ChatService extends Notifier<ChatState> {
         lastHost: host,
         messages: [...base.messages, message]..sort((a, b) => a.sentAt.compareTo(b.sentAt)),
         unread: countUnread ? base.unread + 1 : base.unread,
+      ),
+    );
+  }
+
+  void _appendMessage(String key, ChatMessage message, {required bool countUnread}) {
+    final c = state.conversations[key];
+    if (c == null || c.messages.any((m) => m.id == message.id)) {
+      return;
+    }
+    _put(
+      c.copyWith(
+        messages: [...c.messages, message]..sort((a, b) => a.sentAt.compareTo(b.sentAt)),
+        unread: countUnread ? c.unread + 1 : c.unread,
       ),
     );
   }

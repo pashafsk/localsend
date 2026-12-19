@@ -8,6 +8,7 @@ import 'package:localsend_app/chat/chat_provider.dart';
 import 'package:localsend_app/pages/chat/chat_style.dart';
 import 'package:localsend_app/pages/chat/chat_tab.dart' show StatusTicks;
 import 'package:localsend_app/pages/chat/contact_info_page.dart';
+import 'package:localsend_app/pages/chat/group_info_page.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 /// One conversation, laid out like a WhatsApp chat.
@@ -94,9 +95,16 @@ class _ChatPageState extends State<ChatPage> with Refena {
     }
   }
 
+  ChatService? _service;
+
   @override
   void initState() {
     super.initState();
+    ensureRef((ref) {
+      _service = ref.notifier(chatProvider);
+      _service!.openChatId = widget.peerId;
+      _service!.cancelNotification(widget.peerId);
+    });
     _controller.addListener(() {
       final has = _controller.text.trim().isNotEmpty;
       if (has != _hasText) {
@@ -107,6 +115,9 @@ class _ChatPageState extends State<ChatPage> with Refena {
 
   @override
   void dispose() {
+    if (_service?.openChatId == widget.peerId) {
+      _service?.openChatId = null;
+    }
     _controller.dispose();
     super.dispose();
   }
@@ -165,7 +176,10 @@ class _ChatPageState extends State<ChatPage> with Refena {
   }
 
   void _openInfo() {
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => ContactInfoPage(peerId: widget.peerId)));
+    final isGroup = ref.read(chatProvider).conversations[widget.peerId]?.isGroup ?? false;
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => isGroup ? GroupInfoPage(groupKey: widget.peerId) : ContactInfoPage(peerId: widget.peerId)),
+    );
   }
 
   @override
@@ -178,8 +192,12 @@ class _ChatPageState extends State<ChatPage> with Refena {
       return Scaffold(appBar: AppBar(), body: const Center(child: Text('This chat was deleted.')));
     }
 
-    final online = chat.isOnline(widget.peerId);
+    final isGroup = conversation.isGroup;
+    final online = isGroup ? conversation.members.any((m) => m.id != chat.myId && chat.isOnline(m.id)) : chat.isOnline(widget.peerId);
     final messages = conversation.messages;
+    final subtitle = isGroup
+        ? conversation.members.map((m) => m.id == chat.myId ? 'You' : m.alias).join(', ')
+        : (online ? 'online' : 'not on this Wi-Fi');
 
     // Send blue ticks for messages we can now see.
     final receivedCount = messages.where((m) => !m.fromMe).length;
@@ -230,7 +248,9 @@ class _ChatPageState extends State<ChatPage> with Refena {
           onTap: _openInfo,
           child: Row(
             children: [
-              ContactAvatar(id: conversation.peerId, name: conversation.peerAlias, radius: 18),
+              isGroup
+                  ? CircleAvatar(radius: 18, backgroundColor: avatarColor(conversation.peerId), child: const Icon(Icons.group, color: Colors.white, size: 20))
+                  : ContactAvatar(id: conversation.peerId, name: conversation.peerAlias, radius: 18),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -238,7 +258,9 @@ class _ChatPageState extends State<ChatPage> with Refena {
                   children: [
                     Text(conversation.peerAlias, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17)),
                     Text(
-                      online ? 'online' : 'not on this Wi-Fi',
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 12.5, color: style.onAppBar.withValues(alpha: 0.8)),
                     ),
                   ],
@@ -257,7 +279,7 @@ class _ChatPageState extends State<ChatPage> with Refena {
               }
             },
             itemBuilder: (context) => const [
-              PopupMenuItem(value: 'info', child: Text('Contact info')),
+              PopupMenuItem(value: 'info', child: Text('Info')),
               PopupMenuItem(value: 'clear', child: Text('Clear chat')),
             ],
           ),
@@ -288,17 +310,20 @@ class _ChatPageState extends State<ChatPage> with Refena {
                         ? () => _toggleSelect(message.id)
                         : (message.status == ChatMessageStatus.failed ? () => ref.notifier(chatProvider).retry(widget.peerId, message.id) : null),
                     openPhotoOnTap: !selecting,
+                    showSender: isGroup && !message.fromMe,
                   );
                 },
               ),
             ),
-            if (!online && messages.any((m) => m.status == ChatMessageStatus.failed))
+            if (messages.any((m) => m.status == ChatMessageStatus.failed) && (isGroup || !online))
               Container(
                 width: double.infinity,
                 color: style.notice,
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                 child: Text(
-                  '${conversation.peerAlias} isn\'t on this Wi-Fi right now. Waiting messages send automatically when they\'re back.',
+                  isGroup
+                      ? 'Some members aren\'t on this Wi-Fi right now. Waiting messages send automatically when they\'re back.'
+                      : '${conversation.peerAlias} isn\'t on this Wi-Fi right now. Waiting messages send automatically when they\'re back.',
                   style: TextStyle(fontSize: 12.5, color: style.noticeText),
                 ),
               ),
@@ -381,8 +406,16 @@ class _Bubble extends StatelessWidget {
   final VoidCallback onLongPress;
   final VoidCallback? onTap;
   final bool openPhotoOnTap;
+  final bool showSender;
 
-  const _Bubble({required this.message, required this.selected, required this.onLongPress, required this.onTap, required this.openPhotoOnTap});
+  const _Bubble({
+    required this.message,
+    required this.selected,
+    required this.onLongPress,
+    required this.onTap,
+    required this.openPhotoOnTap,
+    required this.showSender,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -399,6 +432,14 @@ class _Bubble extends StatelessWidget {
     );
 
     final content = <Widget>[
+      if (showSender)
+        Padding(
+          padding: EdgeInsets.only(bottom: 2, left: message.imagePath != null ? 4 : 0),
+          child: Text(
+            message.senderAlias ?? 'Member',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: avatarColor(message.senderId ?? '')),
+          ),
+        ),
       if (message.imagePath != null)
         GestureDetector(
           onTap: openPhotoOnTap ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => _PhotoViewer(path: message.imagePath!))) : onTap,
@@ -459,7 +500,7 @@ class _Bubble extends StatelessWidget {
             if (failed)
               Padding(
                 padding: const EdgeInsets.only(bottom: 4, right: 4),
-                child: Text('Not delivered · tap to retry', style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.error)),
+                child: Text(message.pendingFor.isNotEmpty ? 'Not delivered to everyone yet · tap to retry' : 'Not delivered · tap to retry', style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.error)),
               ),
           ],
         ),

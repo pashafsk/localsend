@@ -6,6 +6,7 @@ import 'package:localsend_app/chat/chat_provider.dart';
 import 'package:localsend_app/pages/chat/chat_page.dart';
 import 'package:localsend_app/pages/chat/chat_style.dart';
 import 'package:localsend_app/pages/chat/connection_help_page.dart';
+import 'package:localsend_app/pages/chat/new_group_page.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -61,6 +62,10 @@ class _ChatTabState extends State<ChatTab> with Refena {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatPage(peerId: peerId)));
   }
 
+  void _newGroup() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NewGroupPage()));
+  }
+
   void _openHelp() {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ConnectionHelpPage()));
   }
@@ -112,6 +117,10 @@ class _ChatTabState extends State<ChatTab> with Refena {
           Navigator.of(sheetContext).pop();
           _openHelp();
         },
+        onNewGroup: () {
+          Navigator.of(sheetContext).pop();
+          _newGroup();
+        },
       ),
     );
   }
@@ -152,7 +161,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
       children: [
         Column(
           children: [
-            _Header(style: style, scanning: _scanning, onRefresh: _refresh, onEditName: _editName, onHelp: _openHelp),
+            _Header(style: style, scanning: _scanning, onRefresh: _refresh, onEditName: _editName, onHelp: _openHelp, onNewGroup: _newGroup),
             Expanded(
               child: RefreshIndicator(
                 color: ChatStyle.brand,
@@ -169,7 +178,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
                           final c = conversations[index];
                           return _ConversationTile(
                             conversation: c,
-                            online: chat.isOnline(c.peerId),
+                            online: !c.isGroup && chat.isOnline(c.peerId),
                             onTap: () => _openChat(c.peerId),
                             onLongPress: () => _confirmDelete(c),
                           );
@@ -202,8 +211,16 @@ class _Header extends StatelessWidget {
   final VoidCallback onRefresh;
   final VoidCallback onEditName;
   final VoidCallback onHelp;
+  final VoidCallback onNewGroup;
 
-  const _Header({required this.style, required this.scanning, required this.onRefresh, required this.onEditName, required this.onHelp});
+  const _Header({
+    required this.style,
+    required this.scanning,
+    required this.onRefresh,
+    required this.onEditName,
+    required this.onHelp,
+    required this.onNewGroup,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -230,9 +247,12 @@ class _Header extends StatelessWidget {
                   onEditName();
                 } else if (v == 'help') {
                   onHelp();
+                } else if (v == 'group') {
+                  onNewGroup();
                 }
               },
               itemBuilder: (context) => const [
+                PopupMenuItem(value: 'group', child: Text('New group')),
                 PopupMenuItem(value: 'name', child: Text('Change my name')),
                 PopupMenuItem(value: 'help', child: Text('Connection help')),
               ],
@@ -260,7 +280,8 @@ class _ConversationTile extends StatelessWidget {
 
     final Widget preview;
     if (last != null) {
-      final text = last.isImage ? (last.text.isEmpty ? 'Photo' : last.text) : last.text;
+      final body = last.isImage ? (last.text.isEmpty ? 'Photo' : last.text) : last.text;
+      final text = conversation.isGroup && !last.fromMe ? '${last.senderAlias ?? 'Member'}: $body' : body;
       preview = Row(
         children: [
           if (last.fromMe) ...[StatusTicks(status: last.status, size: 16), const SizedBox(width: 3)],
@@ -271,7 +292,10 @@ class _ConversationTile extends StatelessWidget {
         ],
       );
     } else {
-      preview = Text(online ? 'On this Wi-Fi · say hi' : 'No messages yet', style: TextStyle(color: style.meta));
+      preview = Text(
+        conversation.isGroup ? '${conversation.members.length} members · say hi' : (online ? 'On this Wi-Fi · say hi' : 'No messages yet'),
+        style: TextStyle(color: style.meta),
+      );
     }
 
     return InkWell(
@@ -281,7 +305,9 @@ class _ConversationTile extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: Row(
           children: [
-            ContactAvatar(id: conversation.peerId, name: conversation.peerAlias, radius: 26, online: online),
+            conversation.isGroup
+                ? CircleAvatar(radius: 26, backgroundColor: avatarColor(conversation.peerId), child: const Icon(Icons.group, color: Colors.white))
+                : ContactAvatar(id: conversation.peerId, name: conversation.peerAlias, radius: 26, online: online),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
@@ -431,8 +457,9 @@ class _NewChatSheet extends StatelessWidget {
   final void Function(NearbyPeer) onPick;
   final Future<void> Function() onRefresh;
   final VoidCallback onHelp;
+  final VoidCallback onNewGroup;
 
-  const _NewChatSheet({required this.onPick, required this.onRefresh, required this.onHelp});
+  const _NewChatSheet({required this.onPick, required this.onRefresh, required this.onHelp, required this.onNewGroup});
 
   @override
   Widget build(BuildContext context) {
@@ -456,8 +483,13 @@ class _NewChatSheet extends StatelessWidget {
                 ],
               ),
             ),
+            ListTile(
+              leading: const CircleAvatar(backgroundColor: ChatStyle.brand, child: Icon(Icons.group_add, color: Colors.white)),
+              title: const Text('New group', style: TextStyle(fontWeight: FontWeight.w600)),
+              onTap: onNewGroup,
+            ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
               child: Text('Family devices on this Wi-Fi', style: TextStyle(color: style.meta)),
             ),
             if (peers.isEmpty)

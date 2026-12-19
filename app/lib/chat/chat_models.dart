@@ -34,6 +34,13 @@ class ChatMessage {
   /// For received messages: whether we already told the sender it was read.
   final bool readAcked;
 
+  /// Group chats: who wrote a received message.
+  final String? senderId;
+  final String? senderAlias;
+
+  /// Group chats: member ids this message of mine still has to reach.
+  final List<String> pendingFor;
+
   const ChatMessage({
     required this.id,
     required this.fromMe,
@@ -42,11 +49,14 @@ class ChatMessage {
     required this.sentAt,
     required this.status,
     this.readAcked = false,
+    this.senderId,
+    this.senderAlias,
+    this.pendingFor = const [],
   });
 
   bool get isImage => imagePath != null;
 
-  ChatMessage copyWith({ChatMessageStatus? status, bool? readAcked}) {
+  ChatMessage copyWith({ChatMessageStatus? status, bool? readAcked, List<String>? pendingFor}) {
     return ChatMessage(
       id: id,
       fromMe: fromMe,
@@ -55,6 +65,9 @@ class ChatMessage {
       sentAt: sentAt,
       status: status ?? this.status,
       readAcked: readAcked ?? this.readAcked,
+      senderId: senderId,
+      senderAlias: senderAlias,
+      pendingFor: pendingFor ?? this.pendingFor,
     );
   }
 
@@ -66,6 +79,9 @@ class ChatMessage {
     'sentAt': sentAt.toIso8601String(),
     'status': status.name,
     'readAcked': readAcked,
+    'senderId': senderId,
+    'senderAlias': senderAlias,
+    'pendingFor': pendingFor,
   };
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
@@ -77,8 +93,25 @@ class ChatMessage {
       sentAt: DateTime.tryParse(json['sentAt'] as String? ?? '') ?? DateTime.now(),
       status: ChatMessageStatus.values.firstWhere((s) => s.name == json['status'], orElse: () => ChatMessageStatus.delivered),
       readAcked: json['readAcked'] as bool? ?? false,
+      senderId: json['senderId'] as String?,
+      senderAlias: json['senderAlias'] as String?,
+      pendingFor: ((json['pendingFor'] as List?) ?? const []).cast<String>(),
     );
   }
+}
+
+/// A member of a group chat.
+class GroupMember {
+  final String id;
+  final String publicKey;
+  final String alias;
+
+  const GroupMember({required this.id, required this.publicKey, required this.alias});
+
+  Map<String, dynamic> toJson() => {'id': id, 'publicKey': publicKey, 'alias': alias};
+
+  factory GroupMember.fromJson(Map<String, dynamic> json) =>
+      GroupMember(id: json['id'] as String, publicKey: json['publicKey'] as String, alias: json['alias'] as String? ?? 'Member');
 }
 
 /// One chat with one other device, keyed by that device's chat id
@@ -96,6 +129,11 @@ class Conversation {
   /// Whether the user compared safety numbers with this person.
   final bool verified;
 
+  /// Group chats: [peerId] is "g:<group id>", [peerAlias] the group name,
+  /// and [members] everyone in it, this device included.
+  final bool isGroup;
+  final List<GroupMember> members;
+
   const Conversation({
     required this.peerId,
     required this.peerPublicKey,
@@ -104,6 +142,8 @@ class Conversation {
     required this.messages,
     required this.unread,
     required this.verified,
+    this.isGroup = false,
+    this.members = const [],
   });
 
   DateTime? get lastActivity => messages.isEmpty ? null : messages.last.sentAt;
@@ -114,6 +154,7 @@ class Conversation {
     List<ChatMessage>? messages,
     int? unread,
     bool? verified,
+    List<GroupMember>? members,
   }) {
     return Conversation(
       peerId: peerId,
@@ -123,6 +164,8 @@ class Conversation {
       messages: messages ?? this.messages,
       unread: unread ?? this.unread,
       verified: verified ?? this.verified,
+      isGroup: isGroup,
+      members: members ?? this.members,
     );
   }
 
@@ -134,6 +177,8 @@ class Conversation {
     'messages': messages.map((m) => m.toJson()).toList(),
     'unread': unread,
     'verified': verified,
+    'isGroup': isGroup,
+    'members': members.map((m) => m.toJson()).toList(),
   };
 
   factory Conversation.fromJson(Map<String, dynamic> json) {
@@ -145,6 +190,8 @@ class Conversation {
       messages: ((json['messages'] as List?) ?? const []).map((m) => ChatMessage.fromJson(Map<String, dynamic>.from(m as Map))).toList(),
       unread: json['unread'] as int? ?? 0,
       verified: json['verified'] as bool? ?? false,
+      isGroup: json['isGroup'] as bool? ?? false,
+      members: ((json['members'] as List?) ?? const []).map((m) => GroupMember.fromJson(Map<String, dynamic>.from(m as Map))).toList(),
     );
   }
 }

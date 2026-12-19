@@ -118,6 +118,21 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "showChatNotification" -> {
+                    ChatNotifications.show(
+                        applicationContext,
+                        call.argument<String>("tag") ?: "chat",
+                        call.argument<String>("title") ?: "Family Chat",
+                        call.argument<String>("body") ?: "",
+                    )
+                    result.success(null)
+                }
+
+                "cancelChatNotification" -> {
+                    ChatNotifications.cancel(applicationContext, call.argument<String>("tag") ?: "chat")
+                    result.success(null)
+                }
+
                 "shareIntentReady" -> {
                     onShareIntentReady()
                     result.success(null)
