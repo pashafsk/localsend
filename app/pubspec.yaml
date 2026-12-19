@@ -4,7 +4,7 @@ homepage: https://localsend.org/
 publish_to: "none"
 resolution: workspace
 
-version: 1.19.2+67
+version: 1.0.0+1 # Offgrid; CI sets the build number
 
 environment:
   flutter: ^3.41.0

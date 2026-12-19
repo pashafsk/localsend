@@ -560,7 +560,7 @@ class SettingsTab extends StatelessWidget {
                   buttonLabel: t.general.open,
                   onTap: () async {
                     await launchUrl(
-                      Uri.parse('https://localsend.org/privacy'),
+                      Uri.parse('https://github.com/pashafsk/localsend/blob/family-chat/docs/offgrid/privacy-policy.md'),
                       mode: LaunchMode.externalApplication,
                     );
                   },

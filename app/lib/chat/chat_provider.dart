@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:localsend_app/chat/chat_crypto.dart';
 import 'package:localsend_app/chat/chat_models.dart';
+import 'package:localsend_app/provider/network/server/server_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -24,6 +25,7 @@ const _identityPath = '/familychat/v2/identity';
 const _avatarPath = '/familychat/v2/avatar';
 const _profileKey = 'offgrid.profile';
 const _peerProfilesKey = 'offgrid.peerProfiles';
+const _knownHostsKey = 'offgrid.knownHosts';
 const _envelopePath = '/familychat/v2/envelope';
 const _storageKey = 'familychat.v2.conversations';
 const _maxBodyBytes = 12 * 1024 * 1024;
@@ -51,6 +53,9 @@ class ChatService extends Notifier<ChatState> {
   /// The chat currently on screen, so it does not also raise a notification.
   String? openChatId;
 
+  /// Every address each peer was reached at (home Wi-Fi, hotspot, Tailscale...).
+  final _knownHosts = <String, Set<String>>{};
+
   @override
   ChatState init() => const ChatState(conversations: {}, nearby: {}, myId: null, myPublicKey: null, serverRunning: false);
 
@@ -73,6 +78,7 @@ class ChatService extends Notifier<ChatState> {
         state = state.copyWith(myId: _crypto!.id, myPublicKey: _crypto!.publicKey);
         await _load();
         await _loadProfiles();
+        await _loadKnownHosts();
       }
     } catch (e) {
       startError = 'Could not create encryption key: $e';
@@ -387,8 +393,16 @@ class ChatService extends Notifier<ChatState> {
   /// Saves this device's profile. [photoBytes] replaces the photo; [removePhoto] clears it.
   Future<void> saveProfile({required String name, String about = '', List<int>? photoBytes, bool removePhoto = false}) async {
     final trimmed = name.trim();
-    if (trimmed.isNotEmpty) {
+    if (trimmed.isNotEmpty && trimmed != ref.read(settingsProvider).alias) {
       await ref.notifier(settingsProvider).setAlias(trimmed);
+      // The Send and Receive tabs (file transfer) announce this name too; restart so they pick it up.
+      if (ref.read(serverProvider) != null) {
+        try {
+          await ref.notifier(serverProvider).restartServerFromSettings();
+        } catch (e) {
+          _logger.warning('Could not restart file transfer with the new name: $e');
+        }
+      }
     }
     String? newPath = state.myAvatarPath;
     if (removePhoto || photoBytes != null) {
@@ -675,7 +689,7 @@ class ChatService extends Notifier<ChatState> {
     }
     final payload = {'type': 'gleave', 'group': key.substring(2), 'alias': _myAlias};
     for (final m in g.members.where((m) => m.id != state.myId)) {
-      unawaited(_sendTo(m.publicKey, _hostFor(m.id), payload));
+      unawaited(_sendToPeer(m.id, m.publicKey, payload));
     }
     deleteConversation(key);
   }
@@ -684,7 +698,7 @@ class ChatService extends Notifier<ChatState> {
     final payload = {'type': 'gupdate', 'group': _groupInfo(g), 'alias': _myAlias};
     await Future.wait([
       for (final m in g.members)
-        if (m.id != state.myId) _sendTo(m.publicKey, _hostFor(m.id), payload),
+        if (m.id != state.myId) _sendToPeer(m.id, m.publicKey, payload),
     ]);
   }
 
@@ -713,7 +727,7 @@ class ChatService extends Notifier<ChatState> {
       }
     }
 
-    final results = await Future.wait(targets.map((m) async => (m.id, await _sendTo(m.publicKey, _hostFor(m.id), payload))));
+    final results = await Future.wait(targets.map((m) async => (m.id, await _sendToPeer(m.id, m.publicKey, payload))));
     final still = [for (final r in results) if (!r.$2) r.$1];
     _updateMessages(key, (m) {
       if (m.id != message.id) {
@@ -833,6 +847,7 @@ class ChatService extends Notifier<ChatState> {
       for (final c in state.conversations.values)
         if (c.lastHost != null) c.lastHost!,
       for (final p in state.nearby.values) p.host,
+      for (final hosts in _knownHosts.values) ...hosts,
     };
     await Future.wait(known.map((h) => _probeHost(h)));
     _announce();
@@ -929,8 +944,22 @@ class ChatService extends Notifier<ChatState> {
     return result.take(3).toList();
   }
 
-  /// This device's local IPv4 addresses, for the Connection help screen.
-  Future<List<String>> localAddresses() => _localIPv4s();
+  /// This device's addresses for the Connection help screen, including Tailscale (100.64.0.0/10).
+  Future<List<String>> localAddresses() async {
+    final result = [...await _localIPv4s()];
+    try {
+      for (final i in await NetworkInterface.list(type: InternetAddressType.IPv4)) {
+        for (final a in i.addresses) {
+          final parts = a.address.split('.');
+          final second = parts.length == 4 ? int.tryParse(parts[1]) ?? 0 : 0;
+          if (parts.first == '100' && second >= 64 && second <= 127 && !result.contains(a.address)) {
+            result.add('${a.address} (Tailscale/VPN)');
+          }
+        }
+      }
+    } catch (_) {}
+    return result;
+  }
 
   Future<void> _startAnnouncer() async {
     if (_udp != null) {
@@ -1001,6 +1030,9 @@ class ChatService extends Notifier<ChatState> {
   }
 
   void _markNearby(NearbyPeer peer) {
+    if ((_knownHosts[peer.id] ??= <String>{}).add(peer.host)) {
+      unawaited(_saveKnownHosts());
+    }
     final wasOnline = state.isOnline(peer.id);
     state = state.copyWith(nearby: {...state.nearby, peer.id: peer});
 
@@ -1150,7 +1182,48 @@ class ChatService extends Notifier<ChatState> {
     if (conversation == null || conversation.isGroup) {
       return false;
     }
-    return _sendTo(conversation.peerPublicKey, _hostFor(peerId), payload);
+    return _sendToPeer(peerId, conversation.peerPublicKey, payload);
+  }
+
+  /// Sends to a peer, trying its current address first, then every other address it was seen at.
+  Future<bool> _sendToPeer(String peerId, String publicKey, Map<String, dynamic> payload) async {
+    final first = _hostFor(peerId);
+    final candidates = <String>[
+      if (first != null) first,
+      for (final h in _knownHosts[peerId] ?? const <String>{})
+        if (h != first) h,
+    ];
+    for (final host in candidates) {
+      if (await _sendTo(publicKey, host, payload)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _loadKnownHosts() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_knownHostsKey);
+      if (raw == null) {
+        return;
+      }
+      final json = jsonDecode(raw) as Map<String, dynamic>;
+      for (final e in json.entries) {
+        _knownHosts[e.key] = (e.value as List).cast<String>().toSet();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveKnownHosts() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      // Keep the last few addresses per peer.
+      await prefs.setString(
+        _knownHostsKey,
+        jsonEncode({for (final e in _knownHosts.entries) e.key: e.value.toList().reversed.take(5).toList()}),
+      );
+    } catch (_) {}
   }
 
   String? _hostFor(String peerId) => state.nearby[peerId]?.host ?? state.conversations[peerId]?.lastHost;
@@ -1210,7 +1283,7 @@ class ChatService extends Notifier<ChatState> {
       final payload = {'type': 'gdelete', 'group': peerId.substring(2), 'ids': ids.toList(), 'alias': _myAlias};
       final results = await Future.wait([
         for (final m in conversation.members)
-          if (m.id != state.myId) _sendTo(m.publicKey, _hostFor(m.id), payload),
+          if (m.id != state.myId) _sendToPeer(m.id, m.publicKey, payload),
       ]);
       remoteOk = results.every((ok) => ok);
     } else if (forEveryone) {

@@ -1,0 +1,111 @@
+name: Release Offgrid (Play Store AAB)
+
+# Builds a Play Store bundle (.aab) and a matching APK signed with YOUR upload key.
+#
+# One-time setup (GitHub → repo → Settings → Secrets and variables → Actions → New repository secret):
+#   OFFGRID_UPLOAD_KEYSTORE_BASE64  the .jks file, base64-encoded (e.g. `base64 -w0 upload.jks`, or on Mac `base64 -i upload.jks`)
+#   OFFGRID_KEYSTORE_PASSWORD       keystore password
+#   OFFGRID_KEY_ALIAS               key alias (e.g. upload)
+#   OFFGRID_KEY_PASSWORD            key password (often the same as the keystore password)
+# The secrets are never printed and never committed; the keystore exists only inside the build machine.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [family-chat]
+
+env:
+  FLUTTER_VERSION: "3.41.9"
+  BUILD_NAME: "1.0.0"
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      HAS_KEY: ${{ secrets.OFFGRID_UPLOAD_KEYSTORE_BASE64 != '' }}
+
+    steps:
+      - name: Signing key present?
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::warning::No upload key secrets yet. Add them (see the top of this file) to get a signed .aab."
+          fi
+
+      - name: Checkout repository
+        if: env.HAS_KEY == 'true'
+        uses: actions/checkout@v6
+
+      - name: Remove proprietary dependencies
+        if: env.HAS_KEY == 'true'
+        run: sh support/scripts/remove_proprietary_dependencies.sh
+
+      - name: Write signing config
+        if: env.HAS_KEY == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.OFFGRID_UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.OFFGRID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.OFFGRID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.OFFGRID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > app/android/app/upload-keystore.jks
+          {
+            echo "storeFile=upload-keystore.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > app/android/key.properties
+
+      - name: Set up JDK 21
+        if: env.HAS_KEY == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install Flutter
+        if: env.HAS_KEY == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install Rust
+        if: env.HAS_KEY == 'true'
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+
+      - name: Check rust-toolchain.toml
+        if: env.HAS_KEY == 'true'
+        working-directory: packages/localsend_isolates
+        run: rustup show
+
+      - name: Dependencies
+        if: env.HAS_KEY == 'true'
+        working-directory: app
+        run: flutter pub get
+
+      - name: Build Play Store bundle (.aab)
+        if: env.HAS_KEY == 'true'
+        working-directory: app
+        run: flutter build appbundle --release --build-name=$BUILD_NAME --build-number=${{ github.run_number }}
+
+      - name: Build matching signed APK
+        if: env.HAS_KEY == 'true'
+        working-directory: app
+        run: flutter build apk --release --target-platform android-arm64 --build-name=$BUILD_NAME --build-number=${{ github.run_number }}
+
+      - name: Remove signing files
+        if: always() && env.HAS_KEY == 'true'
+        run: rm -f app/android/app/upload-keystore.jks app/android/key.properties
+
+      - name: Upload release files
+        if: env.HAS_KEY == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: offgrid-release-${{ env.BUILD_NAME }}-${{ github.run_number }}
+          path: |
+            app/build/app/outputs/bundle/release/app-release.aab
+            app/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 90

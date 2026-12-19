@@ -146,6 +146,10 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "openHotspotSettings" -> {
+                    result.success(openHotspotSettings(this))
+                }
+
                 "cancelChatNotification" -> {
                     ChatNotifications.cancel(applicationContext, call.argument<String>("tag") ?: "chat")
                     result.success(null)
@@ -582,4 +586,24 @@ private fun Long.toRfc3339(): String {
     val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
     format.timeZone = TimeZone.getTimeZone("UTC")
     return format.format(Date(this))
+}
+
+/// Opens the mobile hotspot screen. Its location differs between phone makers, so try a few.
+private fun openHotspotSettings(context: Context): Boolean {
+    val attempts = listOf(
+        Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings"),
+        Intent().setClassName("com.android.settings", "com.android.settings.Settings\$TetherSettingsActivity"),
+        Intent("android.settings.TETHER_SETTINGS"),
+        Intent(Settings.ACTION_WIRELESS_SETTINGS),
+    )
+    for (intent in attempts) {
+        try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            return true
+        } catch (e: Exception) {
+            // Try the next one.
+        }
+    }
+    return false
 }

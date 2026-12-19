@@ -8,6 +8,7 @@ import 'package:localsend_app/pages/chat/chat_style.dart';
 import 'package:localsend_app/pages/chat/connection_help_page.dart';
 import 'package:localsend_app/pages/chat/new_group_page.dart';
 import 'package:localsend_app/pages/chat/profile_page.dart';
+import 'package:localsend_app/pages/chat/start_network_page.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -69,6 +70,10 @@ class _ChatTabState extends State<ChatTab> with Refena {
 
   void _newGroup() {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NewGroupPage()));
+  }
+
+  void _startNetwork() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StartNetworkPage()));
   }
 
   void _openHelp() {
@@ -143,13 +148,13 @@ class _ChatTabState extends State<ChatTab> with Refena {
       children: [
         Column(
           children: [
-            _Header(style: style, scanning: _scanning, onRefresh: _refresh, onEditName: _editName, onHelp: _openHelp, onNewGroup: _newGroup),
+            _Header(style: style, scanning: _scanning, onRefresh: _refresh, onEditName: _editName, onHelp: _openHelp, onNewGroup: _newGroup, onStartNetwork: _startNetwork),
             Expanded(
               child: RefreshIndicator(
                 color: ChatStyle.brand,
                 onRefresh: _refresh,
                 child: conversations.isEmpty
-                    ? _EmptyState(nearbyCount: chat.nearby.length, onStart: _showNewChat, onHelp: _openHelp)
+                    ? _EmptyState(nearbyCount: chat.nearby.length, onStart: _showNewChat, onHelp: _openHelp, onStartNetwork: _startNetwork)
                     : ListView.builder(
                         padding: const EdgeInsets.only(bottom: 96),
                         itemCount: conversations.length + 1,
@@ -194,8 +199,10 @@ class _Header extends StatelessWidget {
   final VoidCallback onEditName;
   final VoidCallback onHelp;
   final VoidCallback onNewGroup;
+  final VoidCallback onStartNetwork;
 
   const _Header({
+    required this.onStartNetwork,
     required this.style,
     required this.scanning,
     required this.onRefresh,
@@ -231,10 +238,13 @@ class _Header extends StatelessWidget {
                   onHelp();
                 } else if (v == 'group') {
                   onNewGroup();
+                } else if (v == 'network') {
+                  onStartNetwork();
                 }
               },
               itemBuilder: (context) => const [
                 PopupMenuItem(value: 'group', child: Text('New group')),
+                PopupMenuItem(value: 'network', child: Text('Start a network')),
                 PopupMenuItem(value: 'name', child: Text('Profile')),
                 PopupMenuItem(value: 'help', child: Text('Connection help')),
               ],
@@ -376,8 +386,9 @@ class _EmptyState extends StatelessWidget {
   final int nearbyCount;
   final VoidCallback onStart;
   final VoidCallback onHelp;
+  final VoidCallback onStartNetwork;
 
-  const _EmptyState({required this.nearbyCount, required this.onStart, required this.onHelp});
+  const _EmptyState({required this.nearbyCount, required this.onStart, required this.onHelp, required this.onStartNetwork});
 
   @override
   Widget build(BuildContext context) {
@@ -405,6 +416,13 @@ class _EmptyState extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
+        Center(
+          child: OutlinedButton.icon(
+            onPressed: onStartNetwork,
+            icon: const Icon(Icons.wifi_tethering),
+            label: const Text('No Wi-Fi? Start a network'),
+          ),
+        ),
         Center(
           child: TextButton.icon(onPressed: onHelp, icon: const Icon(Icons.help_outline), label: const Text('Can\'t find each other?')),
         ),
