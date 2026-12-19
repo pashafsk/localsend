@@ -352,6 +352,33 @@ class _HomeNav extends StatelessWidget {
   }
 }
 
+/// The app's side navigation on tablets (screens 800+ wide), as on the home screen.
+class _HomeRail extends StatelessWidget {
+  const _HomeRail();
+
+  @override
+  Widget build(BuildContext context) {
+    return NavigationRail(
+      selectedIndex: 0,
+      extended: true,
+      backgroundColor: Theme.of(context).cardColorWithElevation,
+      leading: const Column(
+        children: [
+          SizedBox(height: 20),
+          Text('Offgrid', style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
+          SizedBox(height: 20),
+        ],
+      ),
+      destinations: const [
+        NavigationRailDestination(icon: Icon(Icons.chat), label: Text('Chats')),
+        NavigationRailDestination(icon: Icon(Icons.send), label: Text('Send')),
+        NavigationRailDestination(icon: Icon(Icons.wifi), label: Text('Receive')),
+        NavigationRailDestination(icon: Icon(Icons.settings), label: Text('Settings')),
+      ],
+    );
+  }
+}
+
 Future<void> _shoot(WidgetTester tester, _Device device, String name, Widget screen, ChatState demo) async {
   SharedPreferences.setMockInitialValues({
     'offgrid.hotspot.ssid': 'Campsite-4',
@@ -458,7 +485,11 @@ void main() {
           tester,
           device,
           '01_chats',
-          const Scaffold(body: ChatTab(), bottomNavigationBar: _HomeNav()),
+          device.size.width >= 800
+              ? const Scaffold(
+                  body: Row(children: [_HomeRail(), Expanded(child: ChatTab())]),
+                )
+              : const Scaffold(body: ChatTab(), bottomNavigationBar: _HomeNav()),
           demo,
         );
       });

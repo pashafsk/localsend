@@ -9,6 +9,7 @@ on:
     branches: [family-chat]
     paths:
       - 'app/screenshots/**'
+      - 'tools/offgrid/**'
       - 'app/lib/pages/chat/**'
       - 'app/lib/chat/**'
       - '.github/workflows/store_screenshots.yml'
@@ -31,8 +32,10 @@ jobs:
           ref: family-chat
           fetch-depth: 0
 
-      - name: Install Roboto font
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-roboto
+      - name: Install fonts and image tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-roboto fonts-inter libcairo2
+          pip install --quiet cairocffi
 
       - name: Install Flutter
         uses: subosito/flutter-action@v2
@@ -58,6 +61,8 @@ jobs:
           git checkout -- . 2>/dev/null || true
           mkdir -p docs/offgrid/screenshots/raw
           cp /tmp/test-log.txt docs/offgrid/screenshots/test-log.txt 2>/dev/null || true
+          # Store-ready versions with headlines (exact store pixel sizes).
+          python3 tools/offgrid/caption_screenshots.py docs/offgrid/screenshots/raw docs/offgrid/screenshots || true
           if [ -d app/screenshots/goldens ]; then cp -r app/screenshots/goldens/* docs/offgrid/screenshots/raw/; fi
           git config user.name "offgrid-bot"
           git config user.email "offgrid-bot@users.noreply.github.com"

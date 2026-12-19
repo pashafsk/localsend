@@ -44,4 +44,12 @@ No data collected. Messages stay on your devices and your network.
 - dataSync: keeps file transfers between nearby devices running when the screen turns off.
   Play asks for a short video showing each feature.
 
-**Graphics needed:** 512×512 icon, 1024×500 feature graphic, at least 2 phone screenshots.
+**Graphics (ready in this folder):**
+- App icon: `offgrid-icon-512.png`
+- Feature graphic: `offgrid-feature-graphic-1024x500.png`
+- Phone screenshots: `screenshots/google-play/phone/` (6 × 1080×2400)
+- 10" tablet screenshots: `screenshots/google-play/tablet-10in/` (6 × 1600×2560)
+
+**Links:**
+- Privacy policy: https://github.com/pashafsk/localsend/blob/family-chat/docs/offgrid/privacy-policy.md
+- Support / website: https://github.com/pashafsk/localsend/blob/family-chat/docs/offgrid/support.md
