@@ -9,7 +9,7 @@ name: Offgrid iOS → TestFlight
 #   ASC_KEY_ID                     App Store Connect API key ID
 #   ASC_ISSUER_ID                  App Store Connect issuer ID
 #   ASC_KEY_P8_BASE64              the AuthKey_XXXX.p8 file, base64-encoded
-# The key needs the "App Manager" (or Admin) role. Create the app record in
+# The key needs the Admin role (cloud-managed distribution certificate). Create the app record in
 # App Store Connect first, with bundle ID com.nudgeworks.offgrid.
 #
 # Run it from Actions → this workflow, or by changing .github/ios-testflight-trigger.
@@ -74,22 +74,28 @@ jobs:
         working-directory: app
         run: flutter build ios --release --config-only --build-name=$BUILD_NAME --build-number=${{ github.run_number }}
 
-      - name: Archive (automatic signing)
+      - name: Archive (unsigned; signed by Apple's cloud signing at export)
         working-directory: app/ios
         env:
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
-          KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
         run: |
+          # The team has no registered devices, so Xcode can't make development profiles for a signed archive.
+          # Archive without signing, put the entitlements on with an ad-hoc signature, and let the export
+          # step sign for the App Store with a cloud-managed distribution certificate (needs an Admin key).
           xcodebuild -workspace Runner.xcworkspace -scheme Runner -configuration Release \
             -archivePath "$RUNNER_TEMP/Offgrid.xcarchive" -destination 'generic/platform=iOS' \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
-            DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic \
+            DEVELOPMENT_TEAM="$TEAM" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             archive > "$RUNNER_TEMP/archive.log" 2>&1 || {
-              grep -E "error:|error -|No profiles|requires a provisioning|Signing|certificate" "$RUNNER_TEMP/archive.log" | sort -u | head -25 | while IFS= read -r l; do echo "::error::$l"; done
+              grep -E "error:|error -" "$RUNNER_TEMP/archive.log" | sort -u | head -25 | while IFS= read -r l; do echo "::error::$l"; done
               tail -60 "$RUNNER_TEMP/archive.log"; exit 1; }
-          tail -20 "$RUNNER_TEMP/archive.log"
+          tail -5 "$RUNNER_TEMP/archive.log"
+          APP="$RUNNER_TEMP/Offgrid.xcarchive/Products/Applications/Runner.app"
+          codesign -f -s - --deep "$APP"
+          for ext in "$APP"/PlugIns/*.appex; do
+            codesign -f -s - --entitlements ShareExtension/ShareExtension.entitlements "$ext"
+          done
+          codesign -f -s - --entitlements Runner/Runner.entitlements "$APP"
+          codesign -d --entitlements - "$APP" 2>/dev/null | head -20
 
       - name: Export and upload to App Store Connect
         working-directory: app/ios
