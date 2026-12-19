@@ -1,11 +1,13 @@
 # Offgrid Privacy Policy
 
+Offgrid is published by Nudgeworks.
+
 _Last updated: December 18, 2026_
 
 Offgrid is a messaging app that works on a local network (Wi-Fi, a phone hotspot or a router) without the internet.
 
 ## What we collect
-**Nothing.** Offgrid has no accounts, no servers and no analytics. We (the developers) never receive your messages, photos, contacts, name, location or any usage data.
+**Nothing.** Offgrid has no accounts, no servers and no analytics. Nudgeworks never receives your messages, photos, contacts, name, location or any usage data.
 
 ## What stays on your device
 - Your name, profile photo and "About" text, which you choose.
@@ -30,6 +32,6 @@ Delete chats or messages in the app, or uninstall Offgrid to remove everything i
 Offgrid is not directed at children under 13.
 
 ## Contact
-Questions about privacy: pashafsk@users.noreply.github.com (replace with your support email before publishing).
+Questions about privacy: contact Nudgeworks at the support email listed on Offgrid's Google Play page.
 
 Offgrid is based on LocalSend (Apache License 2.0).

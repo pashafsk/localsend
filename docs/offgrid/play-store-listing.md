@@ -1,5 +1,7 @@
 # Offgrid: Google Play listing draft
 
+**Developer:** Nudgeworks · **Package:** com.nudgeworks.offgrid
+
 **App name (30 chars max):** Offgrid: Chat Without Internet
 
 **Short description (80 chars max):**
