@@ -1,0 +1,55 @@
+name: Build Offgrid iOS (compile check)
+
+# Compiles the iPhone app without signing, to catch iOS build problems early.
+# A signed build for TestFlight/App Store needs an Apple Developer account
+# (certificate + provisioning profile added as repository secrets).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [family-chat]
+
+env:
+  FLUTTER_VERSION: "3.41.9"
+
+jobs:
+  build_ios:
+    runs-on: macos-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Remove proprietary dependencies
+        run: sh support/scripts/remove_proprietary_dependencies.sh
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install Rust
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+
+      - name: Check rust-toolchain.toml
+        working-directory: packages/localsend_isolates
+        run: rustup show
+
+      - name: Dependencies
+        working-directory: app
+        run: flutter pub get
+
+      - name: Build iOS app (unsigned)
+        working-directory: app
+        run: flutter build ios --release --no-codesign --build-name=1.0.0 --build-number=${{ github.run_number }}
+
+      - name: Upload unsigned app
+        uses: actions/upload-artifact@v6
+        with:
+          name: offgrid-ios-unsigned
+          path: app/build/ios/iphoneos/Runner.app
+          retention-days: 14

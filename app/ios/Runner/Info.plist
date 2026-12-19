@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>LocalSend</string>
+	<string>Offgrid</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -139,6 +139,8 @@
     <true/>
 
     <!-- Permissions -->
+    <key>NSCameraUsageDescription</key>
+    <string>Offgrid uses the camera when you take a photo to send or for your profile picture.</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>The app needs photo library access so that the user can select photos to share.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
@@ -148,7 +150,7 @@
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>The app requires the local IP to communicate.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>The app uses the local network to find and connect to nearby devices.</string>
+    <string>Offgrid uses your local network to find people nearby and deliver messages without the internet.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_http._tcp</string>
