@@ -412,6 +412,12 @@ Future<void> _shoot(WidgetTester tester, _Device device, String name, Widget scr
     await tester.pump(const Duration(milliseconds: 250));
   }
 
+  // Put the cursor away (a real phone shows no text cursor until you tap a field).
+  FocusManager.instance.primaryFocus?.unfocus();
+  // Tests draw shadows as solid black outlines; render real shadows for the screenshot.
+  debugDisableShadows = false;
+  await tester.pump(const Duration(milliseconds: 300));
+
   // Capture at the device's real pixel density (store sizes).
   final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(shotKey));
   await tester.runAsync(() async {
@@ -422,6 +428,8 @@ Future<void> _shoot(WidgetTester tester, _Device device, String name, Widget scr
     // ignore: avoid_print
     print('Saved ${file.path} (${image.width}x${image.height})');
   });
+
+  debugDisableShadows = true;
 
   // Dispose screens so their timers stop.
   await tester.pumpWidget(const SizedBox());

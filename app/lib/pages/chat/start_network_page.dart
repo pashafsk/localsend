@@ -129,7 +129,7 @@ class _StartNetworkPageState extends State<StartNetworkPage> {
             ),
           ),
           step(2, 'Let everyone join', 'Others connect to that Wi-Fi. Make a QR code below so they can just scan it with their camera.'),
-          step(3, 'Open Offgrid', 'Everyone appears under ➕ New chat. That\'s it.'),
+          step(3, 'Open Offgrid', 'Tap the + button: everyone on the network appears there. That\'s it.'),
           const Divider(height: 32),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),

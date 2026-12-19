@@ -86,7 +86,10 @@ class _ContactInfoPageState extends State<ContactInfoPage> with Refena {
                     children: [
                       for (final g in groups)
                         Center(
-                          child: Text(g, style: const TextStyle(fontSize: 20, fontFamily: 'monospace', fontWeight: FontWeight.w500, letterSpacing: 1)),
+                          child: Text(
+                            g,
+                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w500, letterSpacing: 1, fontFeatures: [FontFeature.tabularFigures()]),
+                          ),
                         ),
                     ],
                   ),
@@ -111,7 +114,7 @@ class _ContactInfoPageState extends State<ContactInfoPage> with Refena {
           ListTile(
             leading: const Icon(Icons.fingerprint),
             title: const Text('Device key'),
-            subtitle: Text(c.peerId, style: const TextStyle(fontFamily: 'monospace')),
+            subtitle: Text(c.peerId, style: const TextStyle(letterSpacing: 0.5, fontFeatures: [FontFeature.tabularFigures()])),
           ),
         ],
       ),
