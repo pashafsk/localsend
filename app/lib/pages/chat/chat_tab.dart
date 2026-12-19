@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:localsend_app/chat/chat_models.dart';
@@ -12,6 +13,7 @@ import 'package:localsend_app/pages/chat/start_network_page.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:refena_flutter/refena_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// The home screen: the list of chats, like WhatsApp's "Chats" tab.
 class ChatTab extends StatefulWidget {
@@ -23,7 +25,9 @@ class ChatTab extends StatefulWidget {
 
 class _ChatTabState extends State<ChatTab> with Refena {
   Timer? _timer;
+  AppLifecycleListener? _lifecycle;
   bool _scanning = false;
+  bool _showIosNotice = false;
   int _lastDeviceCount = -1;
 
   @override
@@ -37,6 +41,15 @@ class _ChatTabState extends State<ChatTab> with Refena {
       }
       await _refresh();
     });
+    // Coming back to the app: look for people again so waiting messages go out right away.
+    _lifecycle = AppLifecycleListener(onResume: _refresh);
+    if (Platform.isIOS) {
+      SharedPreferences.getInstance().then((prefs) {
+        if (mounted && prefs.getBool('offgrid.iosNoticeDismissed') != true) {
+          setState(() => _showIosNotice = true);
+        }
+      });
+    }
     // Presence is kept fresh by the chat service; re-run the LocalSend hint now and then.
     _timer = Timer.periodic(const Duration(seconds: 60), (_) => _resolve());
   }
@@ -44,7 +57,14 @@ class _ChatTabState extends State<ChatTab> with Refena {
   @override
   void dispose() {
     _timer?.cancel();
+    _lifecycle?.dispose();
     super.dispose();
+  }
+
+  Future<void> _dismissIosNotice() async {
+    setState(() => _showIosNotice = false);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('offgrid.iosNoticeDismissed', true);
   }
 
   Future<void> _refresh() async {
@@ -148,6 +168,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
       children: [
         Column(
           children: [
+            if (_showIosNotice) _IosNotice(onDismiss: _dismissIosNotice),
             _Header(style: style, scanning: _scanning, onRefresh: _refresh, onEditName: _editName, onHelp: _openHelp, onNewGroup: _newGroup, onStartNetwork: _startNetwork),
             Expanded(
               child: RefreshIndicator(
@@ -521,6 +542,38 @@ class _NewChatSheet extends StatelessWidget {
               subtitle: const Text('If a device doesn\'t show up here'),
               onTap: onHelp,
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
+/// iPhone apps can't receive in the background, so say so plainly (App Review expects this to be clear).
+class _IosNotice extends StatelessWidget {
+  final VoidCallback onDismiss;
+
+  const _IosNotice({required this.onDismiss});
+
+  @override
+  Widget build(BuildContext context) {
+    final style = ChatStyle.of(context);
+    return Material(
+      color: style.notice,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
+        child: Row(
+          children: [
+            Icon(Icons.info_outline, size: 18, color: style.noticeText),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'On iPhone, Offgrid receives messages while it\'s open. Messages sent while it was closed arrive when you open it.',
+                style: TextStyle(fontSize: 12.5, color: style.noticeText, height: 1.3),
+              ),
+            ),
+            IconButton(tooltip: 'Got it', onPressed: onDismiss, icon: Icon(Icons.close, size: 18, color: style.noticeText)),
           ],
         ),
       ),

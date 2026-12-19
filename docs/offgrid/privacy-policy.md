@@ -20,10 +20,13 @@ Offgrid is a messaging app that works on a local network (Wi-Fi, a phone hotspot
 - If you send files with the Send tab, those files go directly to the device you choose.
 
 ## Permissions
-- **Local network / nearby devices**: to find and talk to other devices on your network.
+- **Local network / nearby devices** (Android and iPhone): to find and talk to other devices on your network.
 - **Notifications**: to show new messages.
 - **Photos and camera**: only when you choose to send a photo or set a profile photo.
-- **Running in the background**: so messages still arrive when the screen is off.
+- **Running in the background** (Android): so messages still arrive when the screen is off. On iPhone, messages are received while the app is open.
+
+## Tracking and advertising
+Offgrid contains no ads, no analytics and no tracking, and does not use advertising identifiers.
 
 ## Deleting your data
 Delete chats or messages in the app, or uninstall Offgrid to remove everything it stored on your device. "Delete for everyone" asks the other device to remove the message too.

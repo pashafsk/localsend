@@ -392,12 +392,18 @@ Future<void> _shoot(WidgetTester tester, _Device device, String name, Widget scr
 
   // Let initState work, futures and the demo photo finish.
   await tester.pump();
+  // Decode photos for real (fake time can't); never wait more than a few seconds.
   await tester.runAsync(() async {
     for (final element in find.byType(Image).evaluate()) {
       final widget = element.widget as Image;
-      await precacheImage(widget.image, element);
+      try {
+        await precacheImage(widget.image, element).timeout(const Duration(seconds: 8));
+      } catch (e) {
+        // ignore: avoid_print
+        print('Photo not ready for $name: $e');
+      }
     }
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
   });
   for (var i = 0; i < 6; i++) {
     await tester.pump(const Duration(milliseconds: 250));
@@ -420,7 +426,7 @@ void main() {
 
   for (final device in _devices) {
     group(device.name, () {
-      testWidgets('01 chats', (tester) async {
+      testWidgets('01 chats', timeout: const Timeout(Duration(minutes: 2)), (tester) async {
         final demo = _demoState(photo);
         await _shoot(
           tester,
@@ -431,23 +437,23 @@ void main() {
         );
       });
 
-      testWidgets('02 chat', (tester) async {
+      testWidgets('02 chat', timeout: const Timeout(Duration(minutes: 2)), (tester) async {
         await _shoot(tester, device, '02_chat', const ChatPage(peerId: 'mom'), _demoState(photo));
       });
 
-      testWidgets('03 group', (tester) async {
+      testWidgets('03 group', timeout: const Timeout(Duration(minutes: 2)), (tester) async {
         await _shoot(tester, device, '03_group', const ChatPage(peerId: 'g:campsite4'), _demoState(photo));
       });
 
-      testWidgets('04 verify', (tester) async {
+      testWidgets('04 verify', timeout: const Timeout(Duration(minutes: 2)), (tester) async {
         await _shoot(tester, device, '04_verify', const ContactInfoPage(peerId: 'mom'), _demoState(photo));
       });
 
-      testWidgets('05 start network', (tester) async {
+      testWidgets('05 start network', timeout: const Timeout(Duration(minutes: 2)), (tester) async {
         await _shoot(tester, device, '05_start_network', const StartNetworkPage(), _demoState(photo));
       });
 
-      testWidgets('06 profile', (tester) async {
+      testWidgets('06 profile', timeout: const Timeout(Duration(minutes: 2)), (tester) async {
         await _shoot(tester, device, '06_profile', const ProfilePage(firstRun: true), _demoState(photo));
       });
     });

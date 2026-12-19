@@ -1040,7 +1040,9 @@ class ChatService extends Notifier<ChatState> {
     if (conversation != null && (conversation.lastHost != peer.host || conversation.peerAlias != peer.alias)) {
       _put(conversation.copyWith(lastHost: peer.host, peerAlias: peer.alias));
     }
-    if (!wasOnline) {
+    // Resend when they come back, or whenever they contact us while something is still waiting for them
+    // (an iPhone that was closed for a minute is still "online" here but missed the message).
+    if (!wasOnline || _hasPendingFor(peer.id)) {
       unawaited(_resendPending(peer.id));
     }
   }
@@ -1129,6 +1131,14 @@ class ChatService extends Notifier<ChatState> {
     }
     final ok = await _sendPayload(peerId, payload);
     _setStatus(peerId, message.id, ok ? ChatMessageStatus.delivered : ChatMessageStatus.failed);
+  }
+
+  bool _hasPendingFor(String peerId) {
+    final direct = state.conversations[peerId]?.messages.any((m) => m.fromMe && m.status == ChatMessageStatus.failed) ?? false;
+    if (direct) {
+      return true;
+    }
+    return state.conversations.values.any((c) => c.isGroup && c.messages.any((m) => m.fromMe && m.pendingFor.contains(peerId)));
   }
 
   /// Delivers messages that failed while the peer was away.
