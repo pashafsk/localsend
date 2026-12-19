@@ -74,8 +74,15 @@ jobs:
           KEY_PASSWORD: ${{ secrets.OFFGRID_KEY_PASSWORD }}
         run: |
           KS=app/android/app/upload-keystore.jks
-          if ! keytool -list -keystore "$KS" -storepass "$STORE_PASSWORD" > /dev/null 2>&1; then
-            echo "::error::OFFGRID_KEYSTORE_PASSWORD does not open the keystore (or OFFGRID_UPLOAD_KEYSTORE_BASE64 is not the right .jks file)."
+          echo "Keystore file size: $(stat -c %s "$KS") bytes"
+          echo "Keystore SHA-256 (compare with Get-FileHash on your PC): $(sha256sum "$KS" | cut -d' ' -f1 | tr a-z A-Z)"
+          if ! OUT=$(keytool -list -keystore "$KS" -storepass "$STORE_PASSWORD" 2>&1); then
+            echo "keytool says: $(echo "$OUT" | grep -iv pass | head -3)"
+            if echo "$OUT" | grep -qi "password was incorrect\|tampered"; then
+              echo "::error::The keystore file is readable, but OFFGRID_KEYSTORE_PASSWORD is wrong."
+            else
+              echo "::error::The uploaded keystore is not a valid .jks file. Re-copy OFFGRID_UPLOAD_KEYSTORE_BASE64."
+            fi
             exit 1
           fi
           echo "Keystore password OK. Aliases in this keystore:"
