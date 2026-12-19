@@ -7,8 +7,11 @@ library;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -120,6 +123,9 @@ ChatState _demoState(String photoPath) {
       _member('mia', 4, 'Aunt Mia'),
     ],
     messages: [
+      _in('c0a', 'Tents are up! We\'re at the spot by the creek', _yesterday(17, 5), from: 'mia', fromName: 'Aunt Mia'),
+      _out('c0b', 'Found it. Parking next to the blue van', _yesterday(17, 20), status: ChatMessageStatus.delivered),
+      _in('c0c', 'Stars are amazing tonight', _yesterday(22, 48), from: 'leo', fromName: 'Leo'),
       _in('c1', 'Firewood run at 6. Who\'s in?', _today(16, 30), from: 'dad', fromName: 'Dad'),
       _out('c2', 'Me! I\'ll bring the wagon', _today(16, 32), status: ChatMessageStatus.delivered),
       _in('c3', 'Count me in too', _today(16, 33), from: 'leo', fromName: 'Leo'),
@@ -355,6 +361,14 @@ Future<void> _shoot(WidgetTester tester, _Device device, String name, Widget scr
   tester.view.devicePixelRatio = device.ratio;
   addTearDown(tester.view.reset);
 
+  // Phones are touch devices: no keyboard focus rings.
+  FocusManager.instance.highlightStrategy = FocusHighlightStrategy.alwaysTouch;
+  final photoPath = demo.conversations['mom']!.messages.firstWhere((m) => m.imagePath != null).imagePath!;
+  imageCache.putIfAbsent(
+    FileImage(File(photoPath)),
+    () => OneFrameImageStreamCompleter(SynchronousFuture(ImageInfo(image: _photoImage.clone()))),
+  );
+
   const shotKey = ValueKey('shot');
   await tester.pumpWidget(
     RefenaScope(
@@ -377,11 +391,14 @@ Future<void> _shoot(WidgetTester tester, _Device device, String name, Widget scr
           home: Builder(
             builder: (context) => MediaQuery(
               data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero, viewPadding: EdgeInsets.zero),
-              child: Column(
+              child: Material(
+                type: MaterialType.transparency,
+                child: Column(
                 children: [
                   _StatusBar(ios: device.ios),
                   Expanded(child: screen),
                 ],
+              ),
               ),
             ),
           ),
@@ -390,30 +407,27 @@ Future<void> _shoot(WidgetTester tester, _Device device, String name, Widget scr
     ),
   );
 
-  // Let initState work, futures and the demo photo finish.
-  await tester.pump();
-  // Decode photos for real (fake time can't); never wait more than a few seconds.
-  await tester.runAsync(() async {
-    for (final element in find.byType(Image).evaluate()) {
-      final widget = element.widget as Image;
-      try {
-        await precacheImage(widget.image, element).timeout(const Duration(seconds: 8));
-      } catch (e) {
-        // ignore: avoid_print
-        print('Photo not ready for $name: $e');
-      }
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-  });
-  for (var i = 0; i < 6; i++) {
+  // Let initState work and futures finish.
+  for (var i = 0; i < 8; i++) {
     await tester.pump(const Duration(milliseconds: 250));
   }
 
-  await expectLater(find.byKey(shotKey), matchesGoldenFile('goldens/${device.name}/$name.png'));
+  // Capture at the device's real pixel density (store sizes).
+  final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(shotKey));
+  await tester.runAsync(() async {
+    final image = await boundary.toImage(pixelRatio: device.ratio);
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    final file = File('screenshots/goldens/${device.name}/$name.png')..createSync(recursive: true);
+    file.writeAsBytesSync(data!.buffer.asUint8List());
+    // ignore: avoid_print
+    print('Saved ${file.path} (${image.width}x${image.height})');
+  });
 
   // Dispose screens so their timers stop.
   await tester.pumpWidget(const SizedBox());
 }
+
+late ui.Image _photoImage;
 
 void main() {
   late String photo;
@@ -422,6 +436,9 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     await _loadFonts();
     photo = _makeDemoPhoto();
+    // Decode the photo outside fake time, so the chat can show it instantly.
+    final codec = await ui.instantiateImageCodec(File(photo).readAsBytesSync());
+    _photoImage = (await codec.getNextFrame()).image;
   });
 
   for (final device in _devices) {
