@@ -7,7 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.os.Build
 
-/// Heads-up notifications for new Family Chat messages.
+/// Heads-up notifications for new Offgrid messages.
 /// Kept native (no plugin) so the app has no extra dependency for it.
 object ChatNotifications {
     private const val CHANNEL_ID = "familychat_messages"
@@ -17,7 +17,7 @@ object ChatNotifications {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(CHANNEL_ID, "Messages", NotificationManager.IMPORTANCE_HIGH)
-        channel.description = "New Family Chat messages"
+        channel.description = "New Offgrid messages"
         channel.enableVibration(true)
         manager.createNotificationChannel(channel)
     }
@@ -38,7 +38,8 @@ object ChatNotifications {
             Notification.Builder(context).setPriority(Notification.PRIORITY_HIGH).setDefaults(Notification.DEFAULT_ALL)
         }
         builder
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_offgrid)
+            .setColor(0xFF00A884.toInt())
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))

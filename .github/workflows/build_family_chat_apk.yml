@@ -1,6 +1,6 @@
-name: Build Family Chat APK
+name: Build Offgrid APK
 
-# Builds an installable test APK without LocalSend's signing secrets.
+# Offgrid: builds an installable test APK without LocalSend's signing secrets.
 # The APK is signed with the CI debug key, so it is for testing, not the Play Store.
 
 on:
@@ -69,6 +69,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v6
         with:
-          name: family-chat-apk
+          name: offgrid-apk
           path: app/build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30

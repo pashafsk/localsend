@@ -16,6 +16,8 @@ import android.provider.Settings
 import android.webkit.MimeTypeMap
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterEngineCache
+import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -26,6 +28,10 @@ import java.util.TimeZone
 
 
 private const val CHANNEL = "org.localsend.localsend_app/localsend"
+
+// Offgrid: one long-lived Flutter engine that outlives the screen, so the chat server keeps
+// receiving messages after the app is swiped away (the foreground service keeps the process alive).
+private const val ENGINE_ID = "offgrid_main_engine"
 private const val REQUEST_CODE_PICK_DIRECTORY = 1
 private const val REQUEST_CODE_PICK_DIRECTORY_PATH = 2
 private const val REQUEST_CODE_PICK_FILE = 3
@@ -76,6 +82,18 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun provideFlutterEngine(context: Context): FlutterEngine {
+        val cache = FlutterEngineCache.getInstance()
+        cache.get(ENGINE_ID)?.let { return it }
+        val engine = FlutterEngine(context.applicationContext)
+        engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
+        cache.put(ENGINE_ID, engine)
+        return engine
+    }
+
+    /// Keep Dart (and the chat server) running when the screen closes.
+    override fun shouldDestroyEngineWithHost(): Boolean = false
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(
@@ -122,7 +140,7 @@ class MainActivity : FlutterActivity() {
                     ChatNotifications.show(
                         applicationContext,
                         call.argument<String>("tag") ?: "chat",
-                        call.argument<String>("title") ?: "Family Chat",
+                        call.argument<String>("title") ?: "Offgrid",
                         call.argument<String>("body") ?: "",
                     )
                     result.success(null)

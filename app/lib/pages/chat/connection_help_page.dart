@@ -130,15 +130,15 @@ class _ConnectionHelpPageState extends State<ConnectionHelpPage> with Refena {
             title: Text(myIps.isEmpty ? 'No Wi-Fi address found' : 'IP address: ${myIps.join(', ')}'),
             subtitle: const Text('Type this on the other device under "Connect by IP address" if they can\'t find each other.'),
           ),
-          const _Section('Family Chat devices found'),
+          const _Section('Offgrid devices found'),
           if (found.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Text(
                 _checking
                     ? 'Looking…'
-                    : 'None found yet. Check that both are on the same Wi-Fi (not a guest network), that Family Chat is open on both, '
-                          'and that "Nearby devices" permission is allowed in Android Settings → Apps → Family Chat → Permissions. '
+                    : 'None found yet. Check that both are on the same Wi-Fi (not a guest network), that Offgrid is open on both, '
+                          'and that "Nearby devices" permission is allowed in Android Settings → Apps → Offgrid → Permissions. '
                           'You can also connect by IP address below.',
                 style: TextStyle(color: style.meta, height: 1.4),
               ),
@@ -155,7 +155,7 @@ class _ConnectionHelpPageState extends State<ConnectionHelpPage> with Refena {
                     color: result == null ? style.meta : (ok ? ChatStyle.brand : Theme.of(context).colorScheme.error),
                   ),
                   title: Text('${d.alias}  ($host)'),
-                  subtitle: Text(result == null ? 'Checking…' : (ok ? 'Family Chat is reachable' : result)),
+                  subtitle: Text(result == null ? 'Checking…' : (ok ? 'Offgrid is reachable' : result)),
                 );
               },
             ),

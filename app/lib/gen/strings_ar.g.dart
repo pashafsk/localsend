@@ -40,7 +40,7 @@ class TranslationsAr extends Translations with BaseTranslations<AppLocale, Trans
 
   // Translations
   @override
-  String get appName => 'Family Chat';
+  String get appName => 'Offgrid';
   @override
   late final _Translations$general$ar general = _Translations$general$ar._(_root);
   @override

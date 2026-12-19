@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:cryptography/cryptography.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// End-to-end encryption for Family Chat.
+/// End-to-end encryption for Offgrid.
 ///
 /// Every device has one long-term X25519 identity key. Its public half *is*
 /// the device's identity: the chat id is derived from it, so a message that

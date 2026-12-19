@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Colors and small helpers shared by the Family Chat screens.
+/// Colors and small helpers shared by the Offgrid screens.
 class ChatStyle {
   final bool dark;
 

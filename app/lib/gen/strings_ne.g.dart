@@ -40,7 +40,7 @@ class TranslationsNe extends Translations with BaseTranslations<AppLocale, Trans
 
   // Translations
   @override
-  String get appName => 'Family Chat';
+  String get appName => 'Offgrid';
   @override
   late final _Translations$general$ne general = _Translations$general$ne._(_root);
   @override

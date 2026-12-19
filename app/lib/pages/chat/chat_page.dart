@@ -387,7 +387,7 @@ class _EncryptionNotice extends StatelessWidget {
               children: [
                 WidgetSpan(child: Icon(Icons.lock, size: 13, color: style.noticeText)),
                 TextSpan(
-                  text: ' Messages are end-to-end encrypted. No one outside this chat, not even other devices on your Wi-Fi, can read them. Tap to verify.',
+                  text: ' Messages are end-to-end encrypted. No one outside this chat, not even others on the same network, can read them. Tap to verify.',
                   style: TextStyle(color: style.noticeText, fontSize: 12.5, height: 1.35),
                 ),
               ],

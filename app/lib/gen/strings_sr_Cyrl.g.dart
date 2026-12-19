@@ -41,7 +41,7 @@ class TranslationsSrCyrl extends TranslationsSr with BaseTranslations<AppLocale,
 
   // Translations
   @override
-  String get appName => 'Family Chat';
+  String get appName => 'Offgrid';
   @override
   late final _Translations$general$sr_Cyrl general = _Translations$general$sr_Cyrl._(_root);
   @override

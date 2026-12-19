@@ -15,7 +15,7 @@ class NewGroupPage extends StatefulWidget {
 }
 
 class _NewGroupPageState extends State<NewGroupPage> with Refena {
-  final _name = TextEditingController(text: 'Family');
+  final _name = TextEditingController();
   final _picked = <String>{};
   bool _busy = false;
 
@@ -82,7 +82,12 @@ class _NewGroupPageState extends State<NewGroupPage> with Refena {
               child: TextField(
                 controller: _name,
                 textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(labelText: 'Group name', prefixIcon: Icon(Icons.group), border: OutlineInputBorder()),
+                decoration: const InputDecoration(
+                  labelText: 'Group name',
+                  hintText: 'e.g. Family, Night shift, Campsite 4',
+                  prefixIcon: Icon(Icons.group),
+                  border: OutlineInputBorder(),
+                ),
               ),
             ),
           Padding(

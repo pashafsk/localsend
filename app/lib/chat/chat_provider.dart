@@ -17,7 +17,7 @@ import 'package:uuid/uuid.dart';
 
 final _logger = Logger('FamilyChat');
 
-/// Port of the Family Chat server. LocalSend file transfer uses 53317.
+/// Port of the Offgrid server. LocalSend file transfer uses 53317.
 const familyChatPort = 53320;
 
 const _identityPath = '/familychat/v2/identity';
@@ -25,13 +25,13 @@ const _envelopePath = '/familychat/v2/envelope';
 const _storageKey = 'familychat.v2.conversations';
 const _maxBodyBytes = 12 * 1024 * 1024;
 
-/// UDP port and multicast group for Family Chat's own "I'm here" announcements.
+/// UDP port and multicast group for Offgrid's own "I'm here" announcements.
 const _announcePort = 53321;
 final _announceGroup = InternetAddress('224.0.0.169');
 const _uuid = Uuid();
 const _nativeChannel = MethodChannel('org.localsend.localsend_app/localsend');
 
-/// Family Chat: end-to-end encrypted messaging between devices on the same
+/// Offgrid: end-to-end encrypted messaging between devices on the same
 /// network. LocalSend's discovery finds the devices; everything after that
 /// (identity, messages, receipts, photos) is this service's own protocol.
 final chatProvider = NotifierProvider<ChatService, ChatState>((ref) => ChatService());
@@ -53,7 +53,7 @@ class ChatService extends Notifier<ChatState> {
 
   String get _myAlias {
     final alias = ref.read(settingsProvider).alias.trim();
-    return alias.isEmpty ? 'Family member' : alias;
+    return alias.isEmpty ? 'Someone' : alias;
   }
 
   /// Why the chat server is not running, for the Connection help screen.
@@ -84,11 +84,11 @@ class ChatService extends Notifier<ChatState> {
       _server = server;
       startError = null;
       state = state.copyWith(serverRunning: true);
-      _logger.info('Family Chat listening on $familyChatPort as ${_crypto!.id}');
+      _logger.info('Offgrid listening on $familyChatPort as ${_crypto!.id}');
       await _startAnnouncer();
       if (Platform.isAndroid) {
         // Keeps the app alive with the screen off so messages keep arriving.
-        ForegroundService.keepAlive(channelName: 'Family Chat running', title: 'Family Chat', text: 'Ready to receive messages');
+        ForegroundService.keepAlive(channelName: 'Offgrid running', title: 'Offgrid', text: 'Ready to receive messages');
       }
       _presenceTimer ??= Timer.periodic(const Duration(seconds: 40), (_) => unawaited(discover(full: false)));
       unawaited(discover());
@@ -109,7 +109,7 @@ class ChatService extends Notifier<ChatState> {
     }
   }
 
-  /// Checks whether a Family Chat device answers at [host].
+  /// Checks whether a Offgrid device answers at [host].
   /// Returns null on success, else a short reason.
   Future<String?> probe(String host) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
@@ -121,14 +121,14 @@ class ChatService extends Notifier<ChatState> {
         return 'Answered with error ${response.statusCode}';
       }
       final key = (jsonDecode(body) as Map<String, dynamic>)['publicKey'];
-      return key is String ? null : 'Answered, but not as Family Chat';
+      return key is String ? null : 'Answered, but not as Offgrid';
     } on SocketException catch (e) {
       final msg = e.osError?.message ?? e.message;
       if (msg.toLowerCase().contains('refused')) {
-        return 'Device found, but Family Chat isn\'t running on it (connection refused)';
+        return 'Device found, but Offgrid isn\'t running on it (connection refused)';
       }
       if (msg.toLowerCase().contains('permission') || msg.toLowerCase().contains('not permitted')) {
-        return 'Blocked: allow "Nearby devices / Local network" permission for Family Chat';
+        return 'Blocked: allow "Nearby devices / Local network" permission for Offgrid';
       }
       return 'Could not connect: $msg';
     } on TimeoutException {
@@ -140,7 +140,7 @@ class ChatService extends Notifier<ChatState> {
     }
   }
 
-  /// Connects to a Family Chat device by IP address, bypassing discovery.
+  /// Connects to a Offgrid device by IP address, bypassing discovery.
   /// Returns the peer on success; throws a readable message on failure.
   Future<NearbyPeer> connectByAddress(String host) async {
     await start();
@@ -185,7 +185,7 @@ class ChatService extends Notifier<ChatState> {
       }
 
       if (request.method == 'GET' && request.uri.path == _identityPath) {
-        // A Family Chat device looking for us says who it is, so we see it right away too.
+        // A Offgrid device looking for us says who it is, so we see it right away too.
         final callerKey = request.uri.queryParameters['pub'];
         final callerHost = request.connectionInfo?.remoteAddress.address;
         if (callerKey != null && callerHost != null) {
@@ -244,7 +244,7 @@ class ChatService extends Notifier<ChatState> {
         NearbyPeer(
           id: opened.senderId,
           publicKey: opened.senderPublicKey,
-          alias: alias?.isNotEmpty == true ? alias! : (state.conversations[opened.senderId]?.peerAlias ?? 'Family member'),
+          alias: alias?.isNotEmpty == true ? alias! : (state.conversations[opened.senderId]?.peerAlias ?? 'Someone'),
           host: host,
           isMobile: state.nearby[opened.senderId]?.isMobile ?? true,
           seenAt: DateTime.now(),
@@ -272,7 +272,7 @@ class ChatService extends Notifier<ChatState> {
         message: ChatMessage(id: id, fromMe: false, text: text, imagePath: imagePath, sentAt: sentAt, status: ChatMessageStatus.received),
         countUnread: true,
       );
-      _notify(opened.senderId, alias ?? 'Family Chat', imagePath != null && text.isEmpty ? '📷 Photo' : text);
+      _notify(opened.senderId, alias ?? 'Offgrid', imagePath != null && text.isEmpty ? '📷 Photo' : text);
     } else if (type == 'gupdate') {
       await _acceptGroup(payload['group'] as Map<String, dynamic>?, opened.senderId);
     } else if (type == 'gmsg') {
@@ -437,7 +437,7 @@ class ChatService extends Notifier<ChatState> {
     final group = Conversation(
       peerId: key,
       peerPublicKey: '',
-      peerAlias: name.trim().isEmpty ? 'Family' : name.trim(),
+      peerAlias: name.trim().isEmpty ? 'Group' : name.trim(),
       lastHost: null,
       messages: const [],
       unread: 0,
@@ -549,7 +549,7 @@ class ChatService extends Notifier<ChatState> {
   }
 
   // ---------------------------------------------------------------------------
-  // Discovery: find which LocalSend-discovered devices run Family Chat
+  // Discovery: find which LocalSend-discovered devices run Offgrid
   // ---------------------------------------------------------------------------
 
   /// Asks each discovered device for its chat identity.
@@ -608,17 +608,17 @@ class ChatService extends Notifier<ChatState> {
       }
       return (key, (json['alias'] as String?)?.trim() ?? '');
     } catch (_) {
-      return null; // Not a Family Chat device, or not reachable.
+      return null; // Not a Offgrid device, or not reachable.
     } finally {
       client.close(force: true);
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Family Chat's own discovery (does not depend on LocalSend's scan)
+  // Offgrid's own discovery (does not depend on LocalSend's scan)
   // ---------------------------------------------------------------------------
 
-  /// Finds Family Chat devices on this network:
+  /// Finds Offgrid devices on this network:
   /// 1. re-checks devices we already chat with (fast),
   /// 2. broadcasts an "I'm here" message that others answer,
   /// 3. with [full], checks every address on the local subnet directly,
@@ -671,7 +671,7 @@ class ChatService extends Notifier<ChatState> {
     );
   }
 
-  /// Checks every host of each local /24 network for Family Chat.
+  /// Checks every host of each local /24 network for Offgrid.
   Future<void> _sweepSubnets() async {
     if (_sweeping) {
       return;
@@ -1070,7 +1070,7 @@ class ChatService extends Notifier<ChatState> {
         Conversation(
           peerId: peerId,
           peerPublicKey: peerPublicKey,
-          peerAlias: peerAlias ?? 'Family member',
+          peerAlias: peerAlias ?? 'Someone',
           lastHost: host,
           messages: const [],
           unread: 0,

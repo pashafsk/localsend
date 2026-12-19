@@ -46,7 +46,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
       return;
     }
     setState(() => _scanning = true);
-    // Family Chat's own discovery; LocalSend's device list is used as an extra hint.
+    // Offgrid's own discovery; LocalSend's device list is used as an extra hint.
     await Future.wait([ref.notifier(chatProvider).discover(), _resolve()]);
     if (mounted) {
       setState(() => _scanning = false);
@@ -148,7 +148,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
     final chat = context.watch(chatProvider);
     final deviceCount = context.watch(nearbyDevicesProvider).allDevices.length;
 
-    // New devices discovered by LocalSend: check which ones run Family Chat.
+    // New devices discovered by LocalSend: check which ones run Offgrid.
     if (deviceCount != _lastDeviceCount) {
       _lastDeviceCount = deviceCount;
       WidgetsBinding.instance.addPostFrameCallback((_) => _resolve());
@@ -192,7 +192,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
           right: 16,
           bottom: 16,
           child: FloatingActionButton(
-            heroTag: 'familychat-new',
+            heroTag: 'offgrid-new',
             backgroundColor: ChatStyle.brand,
             foregroundColor: Colors.white,
             tooltip: 'New chat',
@@ -231,10 +231,10 @@ class _Header extends StatelessWidget {
         child: Row(
           children: [
             Expanded(
-              child: Text('Family Chat', style: TextStyle(color: style.onAppBar, fontSize: 22, fontWeight: FontWeight.w600)),
+              child: Text('Offgrid', style: TextStyle(color: style.onAppBar, fontSize: 22, fontWeight: FontWeight.w600)),
             ),
             IconButton(
-              tooltip: 'Look for family devices',
+              tooltip: 'Look for people nearby',
               onPressed: scanning ? null : onRefresh,
               icon: scanning
                   ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: style.onAppBar))
@@ -405,11 +405,11 @@ class _EmptyState extends StatelessWidget {
       children: [
         const Icon(Icons.forum_outlined, size: 88, color: ChatStyle.brand),
         const SizedBox(height: 20),
-        const Text('Chat with your family', textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+        const Text('Chat without internet', textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
         const SizedBox(height: 10),
         Text(
-          'Install Family Chat on everyone\'s phone or tablet and connect them to the same Wi-Fi. '
-          'No phone number, no account, and messages never leave your home network.',
+          'Install Offgrid on each phone and connect them to the same Wi-Fi or router. No internet, SIM card, '
+          'phone number or account needed. Works at home, at camp, on a job site or around the hotel.',
           textAlign: TextAlign.center,
           style: TextStyle(color: style.meta, height: 1.4),
         ),
@@ -490,13 +490,13 @@ class _NewChatSheet extends StatelessWidget {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-              child: Text('Family devices on this Wi-Fi', style: TextStyle(color: style.meta)),
+              child: Text('People on this network', style: TextStyle(color: style.meta)),
             ),
             if (peers.isEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
                 child: Text(
-                  'Nobody found yet. Open Family Chat on the other device, make sure it\'s on the same Wi-Fi, then tap refresh.',
+                  'Nobody found yet. Open Offgrid on the other device, make sure it\'s on the same Wi-Fi, then tap refresh.',
                   style: TextStyle(color: style.meta, height: 1.4),
                 ),
               )

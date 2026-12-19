@@ -1,4 +1,4 @@
-/// Data models for Family Chat.
+/// Data models for Offgrid.
 ///
 /// Serialized by hand (no code generation) so the chat feature stays
 /// independent of LocalSend's build_runner setup.
@@ -196,7 +196,7 @@ class Conversation {
   }
 }
 
-/// A Family Chat device currently reachable on this network.
+/// A Offgrid device currently reachable on this network.
 class NearbyPeer {
   final String id;
   final String publicKey;
@@ -219,7 +219,7 @@ class ChatState {
   /// peer id -> conversation
   final Map<String, Conversation> conversations;
 
-  /// peer id -> Family Chat device seen on this network
+  /// peer id -> Offgrid device seen on this network
   final Map<String, NearbyPeer> nearby;
 
   /// This device's chat id, once its key is loaded.
