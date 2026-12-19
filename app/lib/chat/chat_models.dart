@@ -4,65 +4,106 @@
 /// independent of LocalSend's build_runner setup.
 library;
 
-enum ChatMessageStatus { sending, sent, failed, received }
+enum ChatMessageStatus {
+  /// Mine, on its way.
+  sending,
+
+  /// Mine, accepted by the other device.
+  delivered,
+
+  /// Mine, opened by the other person.
+  read,
+
+  /// Mine, could not be delivered yet. Retried when they are nearby again.
+  failed,
+
+  /// Theirs.
+  received,
+}
 
 class ChatMessage {
   final String id;
   final bool fromMe;
   final String text;
+
+  /// Local path of an attached photo, if any.
+  final String? imagePath;
   final DateTime sentAt;
   final ChatMessageStatus status;
+
+  /// For received messages: whether we already told the sender it was read.
+  final bool readAcked;
 
   const ChatMessage({
     required this.id,
     required this.fromMe,
     required this.text,
+    this.imagePath,
     required this.sentAt,
     required this.status,
+    this.readAcked = false,
   });
 
-  ChatMessage copyWith({ChatMessageStatus? status}) {
-    return ChatMessage(id: id, fromMe: fromMe, text: text, sentAt: sentAt, status: status ?? this.status);
+  bool get isImage => imagePath != null;
+
+  ChatMessage copyWith({ChatMessageStatus? status, bool? readAcked}) {
+    return ChatMessage(
+      id: id,
+      fromMe: fromMe,
+      text: text,
+      imagePath: imagePath,
+      sentAt: sentAt,
+      status: status ?? this.status,
+      readAcked: readAcked ?? this.readAcked,
+    );
   }
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'fromMe': fromMe,
     'text': text,
+    'imagePath': imagePath,
     'sentAt': sentAt.toIso8601String(),
     'status': status.name,
+    'readAcked': readAcked,
   };
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
     return ChatMessage(
       id: json['id'] as String,
       fromMe: json['fromMe'] as bool,
-      text: json['text'] as String,
+      text: json['text'] as String? ?? '',
+      imagePath: json['imagePath'] as String?,
       sentAt: DateTime.tryParse(json['sentAt'] as String? ?? '') ?? DateTime.now(),
-      status: ChatMessageStatus.values.firstWhere(
-        (s) => s.name == json['status'],
-        orElse: () => ChatMessageStatus.sent,
-      ),
+      status: ChatMessageStatus.values.firstWhere((s) => s.name == json['status'], orElse: () => ChatMessageStatus.delivered),
+      readAcked: json['readAcked'] as bool? ?? false,
     );
   }
 }
 
-/// One chat thread with one other device, keyed by that device's fingerprint.
+/// One chat with one other device, keyed by that device's chat id
+/// (derived from its public identity key).
 class Conversation {
-  final String peerFingerprint;
+  final String peerId;
+  final String peerPublicKey;
   final String peerAlias;
 
-  /// The last address the peer was seen at (from discovery or an incoming message).
+  /// The last address the peer was reachable at.
   final String? lastHost;
   final List<ChatMessage> messages;
   final int unread;
 
+  /// Whether the user compared safety numbers with this person.
+  final bool verified;
+
   const Conversation({
-    required this.peerFingerprint,
+    required this.peerId,
+    required this.peerPublicKey,
     required this.peerAlias,
     required this.lastHost,
     required this.messages,
     required this.unread,
+    required this.verified,
   });
 
   DateTime? get lastActivity => messages.isEmpty ? null : messages.last.sentAt;
@@ -72,51 +113,102 @@ class Conversation {
     String? lastHost,
     List<ChatMessage>? messages,
     int? unread,
+    bool? verified,
   }) {
     return Conversation(
-      peerFingerprint: peerFingerprint,
+      peerId: peerId,
+      peerPublicKey: peerPublicKey,
       peerAlias: peerAlias ?? this.peerAlias,
       lastHost: lastHost ?? this.lastHost,
       messages: messages ?? this.messages,
       unread: unread ?? this.unread,
+      verified: verified ?? this.verified,
     );
   }
 
   Map<String, dynamic> toJson() => {
-    'peerFingerprint': peerFingerprint,
+    'peerId': peerId,
+    'peerPublicKey': peerPublicKey,
     'peerAlias': peerAlias,
     'lastHost': lastHost,
     'messages': messages.map((m) => m.toJson()).toList(),
     'unread': unread,
+    'verified': verified,
   };
 
   factory Conversation.fromJson(Map<String, dynamic> json) {
     return Conversation(
-      peerFingerprint: json['peerFingerprint'] as String,
+      peerId: json['peerId'] as String,
+      peerPublicKey: json['peerPublicKey'] as String,
       peerAlias: json['peerAlias'] as String? ?? 'Unknown',
       lastHost: json['lastHost'] as String?,
-      messages: ((json['messages'] as List?) ?? const [])
-          .map((m) => ChatMessage.fromJson(Map<String, dynamic>.from(m as Map)))
-          .toList(),
+      messages: ((json['messages'] as List?) ?? const []).map((m) => ChatMessage.fromJson(Map<String, dynamic>.from(m as Map))).toList(),
       unread: json['unread'] as int? ?? 0,
+      verified: json['verified'] as bool? ?? false,
     );
   }
 }
 
+/// A Family Chat device currently reachable on this network.
+class NearbyPeer {
+  final String id;
+  final String publicKey;
+  final String alias;
+  final String host;
+  final bool isMobile;
+  final DateTime seenAt;
+
+  const NearbyPeer({
+    required this.id,
+    required this.publicKey,
+    required this.alias,
+    required this.host,
+    required this.isMobile,
+    required this.seenAt,
+  });
+}
+
 class ChatState {
-  /// fingerprint -> conversation
+  /// peer id -> conversation
   final Map<String, Conversation> conversations;
+
+  /// peer id -> Family Chat device seen on this network
+  final Map<String, NearbyPeer> nearby;
+
+  /// This device's chat id, once its key is loaded.
+  final String? myId;
+  final String? myPublicKey;
 
   /// Whether the chat server is listening.
   final bool serverRunning;
 
-  const ChatState({required this.conversations, required this.serverRunning});
+  const ChatState({
+    required this.conversations,
+    required this.nearby,
+    required this.myId,
+    required this.myPublicKey,
+    required this.serverRunning,
+  });
 
   int get totalUnread => conversations.values.fold(0, (sum, c) => sum + c.unread);
 
-  ChatState copyWith({Map<String, Conversation>? conversations, bool? serverRunning}) {
+  bool isOnline(String peerId) {
+    final peer = nearby[peerId];
+    return peer != null && DateTime.now().difference(peer.seenAt) < const Duration(minutes: 3);
+  }
+
+  ChatState copyWith({
+    Map<String, Conversation>? conversations,
+    Map<String, NearbyPeer>? nearby,
+    String? myId,
+    String? myPublicKey,
+    bool? serverRunning,
+  }) {
     return ChatState(
       conversations: conversations ?? this.conversations,
+      nearby: nearby ?? this.nearby,
+      myId: myId ?? this.myId,
+      myPublicKey: myPublicKey ?? this.myPublicKey,
       serverRunning: serverRunning ?? this.serverRunning,
     );
   }

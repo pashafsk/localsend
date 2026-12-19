@@ -20,9 +20,9 @@ import 'package:localsend_app/widget/tv_side_menu_focus.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 enum HomeTab {
-  receive(Icons.wifi),
-  send(Icons.send),
   chat(Icons.chat),
+  send(Icons.send),
+  receive(Icons.wifi),
   settings(Icons.settings)
   ;
 
@@ -37,7 +37,7 @@ enum HomeTab {
       case HomeTab.send:
         return t.sendTab.title;
       case HomeTab.chat:
-        return 'Chat';
+        return 'Chats';
       case HomeTab.settings:
         return t.settingsTab.title;
     }
@@ -130,7 +130,7 @@ class _HomePageState extends State<HomePage> with Refena {
                               children: [
                                 SizedBox(height: 20),
                                 Text(
-                                  'LocalSend',
+                                  'Family Chat',
                                   style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold),
                                   textAlign: TextAlign.center,
                                 ),
@@ -154,9 +154,9 @@ class _HomePageState extends State<HomePage> with Refena {
                       controller: vm.controller,
                       physics: const NeverScrollableScrollPhysics(),
                       children: const [
-                        ReceiveTab(),
-                        SendTab(),
                         ChatTab(),
+                        SendTab(),
+                        ReceiveTab(),
                         SettingsTab(),
                       ],
                     ),

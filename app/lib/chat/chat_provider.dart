@@ -2,232 +2,480 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:localsend_app/chat/chat_crypto.dart';
 import 'package:localsend_app/chat/chat_models.dart';
-import 'package:localsend_app/provider/security_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_isolates/model/device.dart';
 import 'package:logging/logging.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 final _logger = Logger('FamilyChat');
 
-/// Port of the Family Chat server. LocalSend itself uses 53317.
+/// Port of the Family Chat server. LocalSend file transfer uses 53317.
 const familyChatPort = 53320;
 
-const _messagePath = '/familychat/v1/message';
-const _storageKey = 'familychat.v1.conversations';
+const _identityPath = '/familychat/v2/identity';
+const _envelopePath = '/familychat/v2/envelope';
+const _storageKey = 'familychat.v2.conversations';
+const _maxBodyBytes = 12 * 1024 * 1024;
 const _uuid = Uuid();
 
-/// PROTOTYPE: messages travel as plain JSON over HTTP on the local network.
-/// The sender's fingerprint is self-reported, not verified. End-to-end
-/// encryption and verified pairing are the next milestones.
+/// Family Chat: end-to-end encrypted messaging between devices on the same
+/// network. LocalSend's discovery finds the devices; everything after that
+/// (identity, messages, receipts, photos) is this service's own protocol.
 final chatProvider = NotifierProvider<ChatService, ChatState>((ref) => ChatService());
 
 class ChatService extends Notifier<ChatState> {
   HttpServer? _server;
-  bool _loaded = false;
+  ChatCrypto? _crypto;
+  Future<void>? _starting;
+  final _resendingTo = <String>{};
 
   @override
-  ChatState init() => const ChatState(conversations: {}, serverRunning: false);
-
-  String get _myFingerprint => ref.read(securityProvider).certificateHash;
+  ChatState init() => const ChatState(conversations: {}, nearby: {}, myId: null, myPublicKey: null, serverRunning: false);
 
   String get _myAlias {
     final alias = ref.read(settingsProvider).alias.trim();
     return alias.isEmpty ? 'Family member' : alias;
   }
 
-  /// Loads history and starts the chat server. Safe to call more than once.
-  Future<void> start() async {
-    await _load();
-    if (_server != null) {
+  /// Loads keys and history and starts the chat server. Safe to call repeatedly.
+  Future<void> start() => _starting ??= _start();
+
+  Future<void> _start() async {
+    try {
+      _crypto = await ChatCrypto.loadOrCreate();
+      state = state.copyWith(myId: _crypto!.id, myPublicKey: _crypto!.publicKey);
+    } catch (e) {
+      _logger.severe('Could not load chat identity key: $e');
       return;
     }
+    await _load();
     try {
       final server = await HttpServer.bind(InternetAddress.anyIPv4, familyChatPort, shared: true);
       _server = server;
       state = state.copyWith(serverRunning: true);
-      _logger.info('Family Chat server listening on port $familyChatPort');
+      _logger.info('Family Chat listening on $familyChatPort as ${_crypto!.id}');
       server.listen(_handleRequest, onError: (Object e) => _logger.warning('Chat server error: $e'));
     } catch (e) {
       _logger.severe('Could not start Family Chat server: $e');
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Server
+  // ---------------------------------------------------------------------------
+
   Future<void> _handleRequest(HttpRequest request) async {
+    final response = request.response;
     try {
-      if (request.method != 'POST' || request.uri.path != _messagePath) {
-        request.response.statusCode = HttpStatus.notFound;
-        await request.response.close();
+      final crypto = _crypto;
+      if (crypto == null) {
+        response.statusCode = HttpStatus.serviceUnavailable;
+        await response.close();
         return;
       }
 
-      final body = await utf8.decoder.bind(request).join();
-      final json = jsonDecode(body) as Map<String, dynamic>;
-      final id = json['id'] as String;
-      final fromFingerprint = json['fromFingerprint'] as String;
-      final fromAlias = (json['fromAlias'] as String?) ?? 'Unknown';
-      final text = (json['text'] as String?) ?? '';
-      final sentAt = DateTime.tryParse(json['sentAt'] as String? ?? '') ?? DateTime.now();
-      final host = request.connectionInfo?.remoteAddress.address;
-
-      if (text.isNotEmpty && fromFingerprint != _myFingerprint) {
-        _addMessage(
-          peerFingerprint: fromFingerprint,
-          peerAlias: fromAlias,
-          host: host,
-          message: ChatMessage(id: id, fromMe: false, text: text, sentAt: sentAt, status: ChatMessageStatus.received),
-          countUnread: true,
-        );
+      if (request.method == 'GET' && request.uri.path == _identityPath) {
+        response.headers.contentType = ContentType.json;
+        response.write(jsonEncode({'publicKey': crypto.publicKey, 'alias': _myAlias, 'app': 'familychat', 'v': 2}));
+        await response.close();
+        return;
       }
 
-      request.response
-        ..statusCode = HttpStatus.ok
-        ..headers.contentType = ContentType.json
-        ..write(jsonEncode({'ok': true}));
-      await request.response.close();
+      if (request.method == 'POST' && request.uri.path == _envelopePath) {
+        if (request.contentLength > _maxBodyBytes) {
+          response.statusCode = HttpStatus.requestEntityTooLarge;
+          await response.close();
+          return;
+        }
+        final body = await _readBody(request);
+        final opened = await crypto.open(jsonDecode(body) as Map<String, dynamic>);
+        final payload = jsonDecode(utf8.decode(opened.plaintext)) as Map<String, dynamic>;
+        final host = request.connectionInfo?.remoteAddress.address;
+        await _handlePayload(opened, payload, host);
+        response.headers.contentType = ContentType.json;
+        response.write(jsonEncode({'ok': true}));
+        await response.close();
+        return;
+      }
+
+      response.statusCode = HttpStatus.notFound;
+      await response.close();
     } catch (e) {
-      _logger.warning('Bad chat request: $e');
-      request.response.statusCode = HttpStatus.badRequest;
-      await request.response.close();
+      // Wrong key, tampering, or garbage: reject without details.
+      _logger.warning('Rejected chat request: $e');
+      response.statusCode = HttpStatus.badRequest;
+      await response.close();
     }
   }
 
-  /// Sends [text] to [device], found by LocalSend's discovery.
-  Future<void> sendToDevice(Device device, String text) {
-    return send(
-      peerFingerprint: device.fingerprint,
-      peerAlias: device.alias,
-      host: hostOf(device),
-      text: text,
+  Future<String> _readBody(HttpRequest request) async {
+    final bytes = <int>[];
+    await for (final chunk in request) {
+      bytes.addAll(chunk);
+      if (bytes.length > _maxBodyBytes) {
+        throw const FormatException('Body too large');
+      }
+    }
+    return utf8.decode(bytes);
+  }
+
+  Future<void> _handlePayload(OpenedEnvelope opened, Map<String, dynamic> payload, String? host) async {
+    final alias = (payload['alias'] as String?)?.trim();
+    final type = payload['type'];
+
+    if (host != null) {
+      _markNearby(
+        NearbyPeer(
+          id: opened.senderId,
+          publicKey: opened.senderPublicKey,
+          alias: alias?.isNotEmpty == true ? alias! : (state.conversations[opened.senderId]?.peerAlias ?? 'Family member'),
+          host: host,
+          isMobile: state.nearby[opened.senderId]?.isMobile ?? true,
+          seenAt: DateTime.now(),
+        ),
+      );
+    }
+
+    if (type == 'msg') {
+      final id = payload['id'] as String;
+      final text = (payload['text'] as String?) ?? '';
+      final sentAt = DateTime.tryParse(payload['sentAt'] as String? ?? '') ?? DateTime.now();
+      String? imagePath;
+      final imageB64 = payload['image'] as String?;
+      if (imageB64 != null) {
+        imagePath = await _saveImage(id, base64Decode(imageB64));
+      }
+      if (text.isEmpty && imagePath == null) {
+        return;
+      }
+      _addMessage(
+        peerId: opened.senderId,
+        peerPublicKey: opened.senderPublicKey,
+        peerAlias: alias,
+        host: host,
+        message: ChatMessage(id: id, fromMe: false, text: text, imagePath: imagePath, sentAt: sentAt, status: ChatMessageStatus.received),
+        countUnread: true,
+      );
+    } else if (type == 'read') {
+      final ids = ((payload['ids'] as List?) ?? const []).cast<String>().toSet();
+      _updateMessages(opened.senderId, (m) => m.fromMe && ids.contains(m.id) ? m.copyWith(status: ChatMessageStatus.read) : m);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Discovery: find which LocalSend-discovered devices run Family Chat
+  // ---------------------------------------------------------------------------
+
+  /// Asks each discovered device for its chat identity.
+  Future<void> resolveDevices(Iterable<Device> devices) async {
+    await start();
+    final myId = state.myId;
+    await Future.wait(
+      devices.map((device) async {
+        final host = hostOf(device);
+        if (host == null) {
+          return;
+        }
+        final identity = await _fetchIdentity(host);
+        if (identity == null) {
+          return;
+        }
+        final id = await ChatCrypto.idForPublicKey(identity.$1);
+        if (id == myId) {
+          return;
+        }
+        _markNearby(
+          NearbyPeer(
+            id: id,
+            publicKey: identity.$1,
+            alias: identity.$2.isEmpty ? device.alias : identity.$2,
+            host: host,
+            isMobile: device.deviceType == DeviceType.mobile,
+            seenAt: DateTime.now(),
+          ),
+        );
+      }),
     );
   }
 
-  /// Sends [text] to a peer. Uses [host] if given, else the last known address.
-  Future<void> send({
-    required String peerFingerprint,
-    required String peerAlias,
-    String? host,
-    required String text,
-  }) async {
+  Future<(String, String)?> _fetchIdentity(String host) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    try {
+      final request = await client.getUrl(Uri(scheme: 'http', host: host, port: familyChatPort, path: _identityPath));
+      final response = await request.close().timeout(const Duration(seconds: 4));
+      if (response.statusCode != HttpStatus.ok) {
+        await response.drain<void>();
+        return null;
+      }
+      final json = jsonDecode(await utf8.decoder.bind(response).join()) as Map<String, dynamic>;
+      final key = json['publicKey'] as String?;
+      if (key == null || base64Decode(key).length != 32) {
+        return null;
+      }
+      return (key, (json['alias'] as String?)?.trim() ?? '');
+    } catch (_) {
+      return null; // Not a Family Chat device, or not reachable.
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  void _markNearby(NearbyPeer peer) {
+    final wasOnline = state.isOnline(peer.id);
+    state = state.copyWith(nearby: {...state.nearby, peer.id: peer});
+
+    final conversation = state.conversations[peer.id];
+    if (conversation != null && (conversation.lastHost != peer.host || conversation.peerAlias != peer.alias)) {
+      _put(conversation.copyWith(lastHost: peer.host, peerAlias: peer.alias));
+    }
+    if (!wasOnline) {
+      unawaited(_resendPending(peer.id));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sending
+  // ---------------------------------------------------------------------------
+
+  /// Starts (or reopens) a chat with a nearby device.
+  void ensureConversation(NearbyPeer peer) {
+    if (state.conversations.containsKey(peer.id)) {
+      return;
+    }
+    _put(
+      Conversation(
+        peerId: peer.id,
+        peerPublicKey: peer.publicKey,
+        peerAlias: peer.alias,
+        lastHost: peer.host,
+        messages: const [],
+        unread: 0,
+        verified: false,
+      ),
+    );
+  }
+
+  Future<void> sendText(String peerId, String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) {
       return;
     }
-
-    final message = ChatMessage(
-      id: _uuid.v4(),
-      fromMe: true,
-      text: trimmed,
-      sentAt: DateTime.now(),
-      status: ChatMessageStatus.sending,
-    );
-    _addMessage(peerFingerprint: peerFingerprint, peerAlias: peerAlias, host: host, message: message, countUnread: false);
-
-    final target = host ?? state.conversations[peerFingerprint]?.lastHost;
-    final ok = target != null && await _post(target, message);
-    _setStatus(peerFingerprint, message.id, ok ? ChatMessageStatus.sent : ChatMessageStatus.failed);
+    await _sendNew(peerId, ChatMessage(id: _uuid.v4(), fromMe: true, text: trimmed, sentAt: DateTime.now(), status: ChatMessageStatus.sending));
   }
 
-  /// Retries a message that failed to send.
-  Future<void> retry(String peerFingerprint, String messageId, {String? host}) async {
-    final conversation = state.conversations[peerFingerprint];
+  /// Sends a photo. [bytes] should already be resized (the picker does this).
+  Future<void> sendImage(String peerId, List<int> bytes, {String caption = ''}) async {
+    final id = _uuid.v4();
+    final path = await _saveImage(id, bytes);
+    await _sendNew(
+      peerId,
+      ChatMessage(id: id, fromMe: true, text: caption.trim(), imagePath: path, sentAt: DateTime.now(), status: ChatMessageStatus.sending),
+    );
+  }
+
+  Future<void> _sendNew(String peerId, ChatMessage message) async {
+    final conversation = state.conversations[peerId];
     if (conversation == null) {
       return;
     }
-    final message = conversation.messages.where((m) => m.id == messageId).firstOrNull;
-    if (message == null) {
-      return;
-    }
-    _setStatus(peerFingerprint, messageId, ChatMessageStatus.sending);
-    final target = host ?? conversation.lastHost;
-    final ok = target != null && await _post(target, message);
-    _setStatus(peerFingerprint, messageId, ok ? ChatMessageStatus.sent : ChatMessageStatus.failed);
+    _put(conversation.copyWith(messages: [...conversation.messages, message]));
+    await _deliver(peerId, message);
   }
 
-  Future<bool> _post(String host, ChatMessage message) async {
+  Future<void> retry(String peerId, String messageId) async {
+    final message = state.conversations[peerId]?.messages.where((m) => m.id == messageId).firstOrNull;
+    if (message != null) {
+      await _deliver(peerId, message);
+    }
+  }
+
+  Future<void> _deliver(String peerId, ChatMessage message) async {
+    _setStatus(peerId, message.id, ChatMessageStatus.sending);
+    final payload = <String, dynamic>{
+      'type': 'msg',
+      'id': message.id,
+      'text': message.text,
+      'sentAt': message.sentAt.toIso8601String(),
+      'alias': _myAlias,
+    };
+    if (message.imagePath != null) {
+      try {
+        payload['image'] = base64Encode(await File(message.imagePath!).readAsBytes());
+      } catch (e) {
+        _logger.warning('Photo missing: $e');
+      }
+    }
+    final ok = await _sendPayload(peerId, payload);
+    _setStatus(peerId, message.id, ok ? ChatMessageStatus.delivered : ChatMessageStatus.failed);
+  }
+
+  /// Delivers messages that failed while the peer was away.
+  Future<void> _resendPending(String peerId) async {
+    if (!_resendingTo.add(peerId)) {
+      return;
+    }
+    try {
+      final pending = state.conversations[peerId]?.messages.where((m) => m.fromMe && m.status == ChatMessageStatus.failed).toList() ?? const [];
+      for (final message in pending) {
+        await _deliver(peerId, message);
+      }
+      await sendReadReceipts(peerId);
+    } finally {
+      _resendingTo.remove(peerId);
+    }
+  }
+
+  /// Marks their messages read here and tells them (blue ticks).
+  Future<void> sendReadReceipts(String peerId) async {
+    final conversation = state.conversations[peerId];
+    if (conversation == null) {
+      return;
+    }
+    if (conversation.unread > 0) {
+      _put(conversation.copyWith(unread: 0));
+    }
+    final ids = conversation.messages.where((m) => !m.fromMe && !m.readAcked).map((m) => m.id).toList();
+    if (ids.isEmpty) {
+      return;
+    }
+    final ok = await _sendPayload(peerId, {'type': 'read', 'ids': ids, 'alias': _myAlias});
+    if (ok) {
+      final acked = ids.toSet();
+      _updateMessages(peerId, (m) => acked.contains(m.id) ? m.copyWith(readAcked: true) : m);
+    }
+  }
+
+  Future<bool> _sendPayload(String peerId, Map<String, dynamic> payload) async {
+    final crypto = _crypto;
+    final conversation = state.conversations[peerId];
+    if (crypto == null || conversation == null) {
+      return false;
+    }
+    final host = state.nearby[peerId]?.host ?? conversation.lastHost;
+    if (host == null) {
+      return false;
+    }
+
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
     try {
-      final uri = Uri(scheme: 'http', host: host, port: familyChatPort, path: _messagePath);
-      final request = await client.postUrl(uri);
+      final envelope = await crypto.seal(conversation.peerPublicKey, utf8.encode(jsonEncode(payload)));
+      final request = await client.postUrl(Uri(scheme: 'http', host: host, port: familyChatPort, path: _envelopePath));
       request.headers.contentType = ContentType.json;
-      request.write(
-        jsonEncode({
-          'id': message.id,
-          'fromFingerprint': _myFingerprint,
-          'fromAlias': _myAlias,
-          'text': message.text,
-          'sentAt': message.sentAt.toIso8601String(),
-        }),
-      );
-      final response = await request.close().timeout(const Duration(seconds: 6));
+      request.write(jsonEncode(envelope));
+      final response = await request.close().timeout(const Duration(seconds: 15));
       await response.drain<void>();
       return response.statusCode == HttpStatus.ok;
     } catch (e) {
-      _logger.info('Sending chat message to $host failed: $e');
+      _logger.info('Could not reach $peerId at $host: $e');
       return false;
     } finally {
       client.close(force: true);
     }
   }
 
-  void markRead(String peerFingerprint) {
-    final conversation = state.conversations[peerFingerprint];
-    if (conversation == null || conversation.unread == 0) {
-      return;
+  // ---------------------------------------------------------------------------
+  // Verification
+  // ---------------------------------------------------------------------------
+
+  Future<String?> safetyNumberWith(String peerId) async {
+    final mine = state.myPublicKey;
+    final theirs = state.conversations[peerId]?.peerPublicKey;
+    if (mine == null || theirs == null) {
+      return null;
     }
-    _update(conversation.copyWith(unread: 0));
+    return ChatCrypto.safetyNumber(mine, theirs);
   }
 
+  void setVerified(String peerId, bool verified) {
+    final conversation = state.conversations[peerId];
+    if (conversation != null) {
+      _put(conversation.copyWith(verified: verified));
+    }
+  }
+
+  void deleteConversation(String peerId) {
+    final conversations = {...state.conversations}..remove(peerId);
+    state = state.copyWith(conversations: conversations);
+    unawaited(_save());
+  }
+
+  // ---------------------------------------------------------------------------
+  // State helpers and storage
+  // ---------------------------------------------------------------------------
+
   void _addMessage({
-    required String peerFingerprint,
-    required String peerAlias,
+    required String peerId,
+    required String peerPublicKey,
+    required String? peerAlias,
     required String? host,
     required ChatMessage message,
     required bool countUnread,
   }) {
-    final existing = state.conversations[peerFingerprint];
+    final existing = state.conversations[peerId];
     if (existing != null && existing.messages.any((m) => m.id == message.id)) {
       return; // duplicate delivery
     }
     final base =
-        existing ?? Conversation(peerFingerprint: peerFingerprint, peerAlias: peerAlias, lastHost: host, messages: const [], unread: 0);
-    _update(
+        existing ??
+        Conversation(
+          peerId: peerId,
+          peerPublicKey: peerPublicKey,
+          peerAlias: peerAlias ?? 'Family member',
+          lastHost: host,
+          messages: const [],
+          unread: 0,
+          verified: false,
+        );
+    _put(
       base.copyWith(
         peerAlias: peerAlias,
         lastHost: host,
-        messages: [...base.messages, message],
+        messages: [...base.messages, message]..sort((a, b) => a.sentAt.compareTo(b.sentAt)),
         unread: countUnread ? base.unread + 1 : base.unread,
       ),
     );
   }
 
-  void _setStatus(String peerFingerprint, String messageId, ChatMessageStatus status) {
-    final conversation = state.conversations[peerFingerprint];
+  void _setStatus(String peerId, String messageId, ChatMessageStatus status) {
+    _updateMessages(peerId, (m) {
+      if (m.id != messageId) {
+        return m;
+      }
+      // Never downgrade a read message, e.g. when a slow retry finishes late.
+      if (m.status == ChatMessageStatus.read && status != ChatMessageStatus.read) {
+        return m;
+      }
+      return m.copyWith(status: status);
+    });
+  }
+
+  void _updateMessages(String peerId, ChatMessage Function(ChatMessage) update) {
+    final conversation = state.conversations[peerId];
     if (conversation == null) {
       return;
     }
-    _update(
-      conversation.copyWith(
-        messages: [
-          for (final m in conversation.messages) m.id == messageId ? m.copyWith(status: status) : m,
-        ],
-      ),
-    );
+    _put(conversation.copyWith(messages: conversation.messages.map(update).toList()));
   }
 
-  void _update(Conversation conversation) {
-    state = state.copyWith(conversations: {...state.conversations, conversation.peerFingerprint: conversation});
+  void _put(Conversation conversation) {
+    state = state.copyWith(conversations: {...state.conversations, conversation.peerId: conversation});
     unawaited(_save());
   }
 
+  Future<String> _saveImage(String id, List<int> bytes) async {
+    final dir = Directory('${(await getApplicationDocumentsDirectory()).path}/familychat_media');
+    await dir.create(recursive: true);
+    final file = File('${dir.path}/$id.jpg');
+    await file.writeAsBytes(bytes, flush: true);
+    return file.path;
+  }
+
   Future<void> _load() async {
-    if (_loaded) {
-      return;
-    }
-    _loaded = true;
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_storageKey);
@@ -235,13 +483,11 @@ class ChatService extends Notifier<ChatState> {
         return;
       }
       final list = (jsonDecode(raw) as List).map((c) => Conversation.fromJson(Map<String, dynamic>.from(c as Map)));
-      // Messages that were mid-send when the app closed count as failed.
       final loaded = {
         for (final c in list)
-          c.peerFingerprint: c.copyWith(
-            messages: [
-              for (final m in c.messages) m.status == ChatMessageStatus.sending ? m.copyWith(status: ChatMessageStatus.failed) : m,
-            ],
+          c.peerId: c.copyWith(
+            // Messages that were mid-send when the app closed are retried later.
+            messages: [for (final m in c.messages) m.status == ChatMessageStatus.sending ? m.copyWith(status: ChatMessageStatus.failed) : m],
           ),
       };
       state = state.copyWith(conversations: {...loaded, ...state.conversations});
@@ -260,7 +506,7 @@ class ChatService extends Notifier<ChatState> {
   }
 }
 
-/// Picks an IPv4 address to reach [device] on, if it has one.
+/// Picks an address to reach [device] on, preferring IPv4.
 String? hostOf(Device device) {
   final hosts = <String>[
     if (device.ip != null) device.ip!,

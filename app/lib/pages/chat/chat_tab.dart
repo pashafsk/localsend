@@ -1,13 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:localsend_app/chat/chat_models.dart';
 import 'package:localsend_app/chat/chat_provider.dart';
 import 'package:localsend_app/pages/chat/chat_page.dart';
+import 'package:localsend_app/pages/chat/chat_style.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/network/scan_facade.dart';
-import 'package:localsend_isolates/model/device.dart';
+import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
-/// Lists family devices on this Wi-Fi and existing chats.
+/// The home screen: the list of chats, like WhatsApp's "Chats" tab.
 class ChatTab extends StatefulWidget {
   const ChatTab({super.key});
 
@@ -16,124 +19,217 @@ class ChatTab extends StatefulWidget {
 }
 
 class _ChatTabState extends State<ChatTab> with Refena {
+  Timer? _timer;
   bool _scanning = false;
+  int _lastDeviceCount = -1;
 
   @override
   void initState() {
     super.initState();
     ensureRef((ref) async {
       await ref.notifier(chatProvider).start();
-      await _scan();
+      await _refresh();
     });
+    // Keep presence fresh, like "online" in WhatsApp.
+    _timer = Timer.periodic(const Duration(seconds: 45), (_) => _refresh());
   }
 
-  Future<void> _scan() async {
-    if (_scanning) {
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    if (_scanning || !mounted) {
       return;
     }
     setState(() => _scanning = true);
     try {
       await context.global.dispatchAsync(StartSmartScan());
     } catch (_) {
-      // Scan errors are shown in LocalSend's discovery logs.
+      // Shown in LocalSend's discovery logs.
     }
+    await _resolve();
     if (mounted) {
       setState(() => _scanning = false);
     }
   }
 
-  void _open({required String fingerprint, required String alias, Device? device}) {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => ChatPage(peerFingerprint: fingerprint, peerAlias: alias, device: device)),
+  Future<void> _resolve() async {
+    final devices = ref.read(nearbyDevicesProvider).allDevices.values;
+    await ref.notifier(chatProvider).resolveDevices(devices);
+  }
+
+  void _openChat(String peerId) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatPage(peerId: peerId)));
+  }
+
+  void _startChatWith(NearbyPeer peer) {
+    ref.notifier(chatProvider).ensureConversation(peer);
+    _openChat(peer.id);
+  }
+
+  Future<void> _editName() async {
+    final controller = TextEditingController(text: ref.read(settingsProvider).alias);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Your name'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(hintText: 'e.g. Mom, Dad, Sara'),
+          onSubmitted: (v) => Navigator.of(context).pop(v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(controller.text), child: const Text('Save')),
+        ],
+      ),
     );
+    if (name != null && name.trim().isNotEmpty) {
+      await ref.notifier(settingsProvider).setAlias(name.trim());
+      if (mounted) {
+        setState(() {});
+      }
+    }
+  }
+
+  void _showNewChat() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => _NewChatSheet(
+        onPick: (peer) {
+          Navigator.of(sheetContext).pop();
+          _startChatWith(peer);
+        },
+        onRefresh: _refresh,
+      ),
+    );
+  }
+
+  Future<void> _confirmDelete(Conversation c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete chat with ${c.peerAlias}?'),
+        content: const Text('Messages are removed from this device only.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      ref.notifier(chatProvider).deleteConversation(c.peerId);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final style = ChatStyle.of(context);
     final chat = context.watch(chatProvider);
-    final nearby = context.watch(nearbyDevicesProvider).allDevices.values.toList();
-    final nearbyFingerprints = nearby.map((d) => d.fingerprint).toSet();
+    final deviceCount = context.watch(nearbyDevicesProvider).allDevices.length;
+
+    // New devices discovered by LocalSend: check which ones run Family Chat.
+    if (deviceCount != _lastDeviceCount) {
+      _lastDeviceCount = deviceCount;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _resolve());
+    }
 
     final conversations = chat.conversations.values.toList()
       ..sort((a, b) => (b.lastActivity ?? DateTime(2000)).compareTo(a.lastActivity ?? DateTime(2000)));
 
-    // Nearby devices without a chat yet, so they can be started from here.
-    final newNearby = nearby.where((d) => !chat.conversations.containsKey(d.fingerprint)).toList();
-
-    return RefreshIndicator(
-      onRefresh: _scan,
-      child: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                Expanded(child: Text('Family Chat', style: Theme.of(context).textTheme.headlineSmall)),
-                IconButton(
-                  tooltip: 'Look for devices',
-                  onPressed: _scanning ? null : _scan,
-                  icon: _scanning
-                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.refresh),
-                ),
-              ],
-            ),
-          ),
-          if (!chat.serverRunning)
-            const ListTile(
-              leading: Icon(Icons.warning_amber),
-              title: Text('Chat is not listening yet'),
-              subtitle: Text('Others can\'t message this device until it starts. Try reopening the app.'),
-            ),
-          if (conversations.isNotEmpty) ...[
-            const _SectionHeader('Chats'),
-            for (final c in conversations)
-              _ConversationTile(
-                conversation: c,
-                online: nearbyFingerprints.contains(c.peerFingerprint),
-                onTap: () => _open(
-                  fingerprint: c.peerFingerprint,
-                  alias: c.peerAlias,
-                  device: nearby.where((d) => d.fingerprint == c.peerFingerprint).firstOrNull,
-                ),
+    return Stack(
+      children: [
+        Column(
+          children: [
+            _Header(style: style, scanning: _scanning, onRefresh: _refresh, onEditName: _editName),
+            Expanded(
+              child: RefreshIndicator(
+                color: ChatStyle.brand,
+                onRefresh: _refresh,
+                child: conversations.isEmpty
+                    ? _EmptyState(nearbyCount: chat.nearby.length, onStart: _showNewChat)
+                    : ListView.builder(
+                        padding: const EdgeInsets.only(bottom: 96),
+                        itemCount: conversations.length + 1,
+                        itemBuilder: (context, index) {
+                          if (index == conversations.length) {
+                            return const _EncryptionFooter();
+                          }
+                          final c = conversations[index];
+                          return _ConversationTile(
+                            conversation: c,
+                            online: chat.isOnline(c.peerId),
+                            onTap: () => _openChat(c.peerId),
+                            onLongPress: () => _confirmDelete(c),
+                          );
+                        },
+                      ),
               ),
+            ),
           ],
-          const _SectionHeader('On this Wi-Fi'),
-          if (newNearby.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Text(
-                conversations.isEmpty
-                    ? 'No devices found yet. Open Family Chat on another phone or computer on the same Wi-Fi, then pull down to refresh.'
-                    : 'Everyone nearby is already in your chats.',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-            ),
-          for (final d in newNearby)
-            ListTile(
-              leading: CircleAvatar(child: Icon(d.deviceType == DeviceType.mobile ? Icons.smartphone : Icons.computer)),
-              title: Text(d.alias),
-              subtitle: Text(d.deviceModel ?? 'Nearby'),
-              trailing: const Icon(Icons.chat_bubble_outline),
-              onTap: () => _open(fingerprint: d.fingerprint, alias: d.alias, device: d),
-            ),
-        ],
-      ),
+        ),
+        Positioned(
+          right: 16,
+          bottom: 16,
+          child: FloatingActionButton(
+            heroTag: 'familychat-new',
+            backgroundColor: ChatStyle.brand,
+            foregroundColor: Colors.white,
+            tooltip: 'New chat',
+            onPressed: _showNewChat,
+            child: const Icon(Icons.add_comment),
+          ),
+        ),
+      ],
     );
   }
 }
 
-class _SectionHeader extends StatelessWidget {
-  final String text;
+class _Header extends StatelessWidget {
+  final ChatStyle style;
+  final bool scanning;
+  final VoidCallback onRefresh;
+  final VoidCallback onEditName;
 
-  const _SectionHeader(this.text);
+  const _Header({required this.style, required this.scanning, required this.onRefresh, required this.onEditName});
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
-      child: Text(text, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: Theme.of(context).colorScheme.primary)),
+    return Material(
+      color: style.appBar,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text('Family Chat', style: TextStyle(color: style.onAppBar, fontSize: 22, fontWeight: FontWeight.w600)),
+            ),
+            IconButton(
+              tooltip: 'Look for family devices',
+              onPressed: scanning ? null : onRefresh,
+              icon: scanning
+                  ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: style.onAppBar))
+                  : Icon(Icons.refresh, color: style.onAppBar),
+            ),
+            PopupMenuButton<String>(
+              icon: Icon(Icons.more_vert, color: style.onAppBar),
+              onSelected: (v) {
+                if (v == 'name') {
+                  onEditName();
+                }
+              },
+              itemBuilder: (context) => const [PopupMenuItem(value: 'name', child: Text('Change my name'))],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -142,36 +238,238 @@ class _ConversationTile extends StatelessWidget {
   final Conversation conversation;
   final bool online;
   final VoidCallback onTap;
+  final VoidCallback onLongPress;
 
-  const _ConversationTile({required this.conversation, required this.online, required this.onTap});
+  const _ConversationTile({required this.conversation, required this.online, required this.onTap, required this.onLongPress});
 
   @override
   Widget build(BuildContext context) {
+    final style = ChatStyle.of(context);
     final last = conversation.messages.isEmpty ? null : conversation.messages.last;
-    return ListTile(
-      leading: Stack(
+    final unread = conversation.unread;
+
+    final Widget preview;
+    if (last != null) {
+      final text = last.isImage ? (last.text.isEmpty ? 'Photo' : last.text) : last.text;
+      preview = Row(
         children: [
-          CircleAvatar(child: Text(conversation.peerAlias.isEmpty ? '?' : conversation.peerAlias.characters.first.toUpperCase())),
-          if (online)
-            Positioned(
-              right: 0,
-              bottom: 0,
-              child: Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(
-                  color: Colors.green,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Theme.of(context).scaffoldBackgroundColor, width: 2),
-                ),
+          if (last.fromMe) ...[StatusTicks(status: last.status, size: 16), const SizedBox(width: 3)],
+          if (last.isImage) ...[Icon(Icons.photo_camera, size: 16, color: style.meta), const SizedBox(width: 3)],
+          Expanded(
+            child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: style.meta)),
+          ),
+        ],
+      );
+    } else {
+      preview = Text(online ? 'On this Wi-Fi · say hi' : 'No messages yet', style: TextStyle(color: style.meta));
+    }
+
+    return InkWell(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            ContactAvatar(id: conversation.peerId, name: conversation.peerAlias, radius: 26, online: online),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          conversation.peerAlias,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (conversation.verified) ...[
+                        const SizedBox(width: 4),
+                        const Icon(Icons.verified_user, size: 15, color: ChatStyle.brand),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  preview,
+                ],
               ),
             ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (last != null)
+                  Text(
+                    chatListTime(last.sentAt),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: unread > 0 ? ChatStyle.brand : style.meta,
+                      fontWeight: unread > 0 ? FontWeight.w600 : null,
+                    ),
+                  ),
+                const SizedBox(height: 6),
+                if (unread > 0)
+                  Container(
+                    constraints: const BoxConstraints(minWidth: 20),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(color: ChatStyle.brand, borderRadius: BorderRadius.circular(10)),
+                    child: Text(
+                      '$unread',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  )
+                else
+                  const SizedBox(height: 18),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Clock while sending, double grey when delivered, double blue when read.
+class StatusTicks extends StatelessWidget {
+  final ChatMessageStatus status;
+  final double size;
+
+  const StatusTicks({required this.status, this.size = 16, super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final meta = ChatStyle.of(context).meta;
+    return switch (status) {
+      ChatMessageStatus.sending => Icon(Icons.schedule, size: size - 2, color: meta),
+      ChatMessageStatus.delivered => Icon(Icons.done_all, size: size, color: meta),
+      ChatMessageStatus.read => Icon(Icons.done_all, size: size, color: ChatStyle.readTick),
+      ChatMessageStatus.failed => Icon(Icons.error_outline, size: size - 2, color: Theme.of(context).colorScheme.error),
+      ChatMessageStatus.received => const SizedBox.shrink(),
+    };
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  final int nearbyCount;
+  final VoidCallback onStart;
+
+  const _EmptyState({required this.nearbyCount, required this.onStart});
+
+  @override
+  Widget build(BuildContext context) {
+    final style = ChatStyle.of(context);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(32, 64, 32, 32),
+      children: [
+        const Icon(Icons.forum_outlined, size: 88, color: ChatStyle.brand),
+        const SizedBox(height: 20),
+        const Text('Chat with your family', textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 10),
+        Text(
+          'Install Family Chat on everyone\'s phone or tablet and connect them to the same Wi-Fi. '
+          'No phone number, no account, and messages never leave your home network.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: style.meta, height: 1.4),
+        ),
+        const SizedBox(height: 24),
+        Center(
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: ChatStyle.brand, foregroundColor: Colors.white),
+            onPressed: onStart,
+            icon: const Icon(Icons.add_comment),
+            label: Text(nearbyCount == 0 ? 'Start a chat' : 'Start a chat ($nearbyCount nearby)'),
+          ),
+        ),
+        const SizedBox(height: 32),
+        const _EncryptionFooter(),
+      ],
+    );
+  }
+}
+
+class _EncryptionFooter extends StatelessWidget {
+  const _EncryptionFooter();
+
+  @override
+  Widget build(BuildContext context) {
+    final meta = ChatStyle.of(context).meta;
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.lock, size: 13, color: meta),
+          const SizedBox(width: 4),
+          Flexible(child: Text('Your messages are end-to-end encrypted', style: TextStyle(fontSize: 12, color: meta))),
         ],
       ),
-      title: Text(conversation.peerAlias),
-      subtitle: last == null ? null : Text('${last.fromMe ? 'You: ' : ''}${last.text}', maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: conversation.unread > 0 ? Badge(label: Text('${conversation.unread}')) : null,
-      onTap: onTap,
+    );
+  }
+}
+
+class _NewChatSheet extends StatelessWidget {
+  final void Function(NearbyPeer) onPick;
+  final Future<void> Function() onRefresh;
+
+  const _NewChatSheet({required this.onPick, required this.onRefresh});
+
+  @override
+  Widget build(BuildContext context) {
+    final style = ChatStyle.of(context);
+    final chat = context.watch(chatProvider);
+    final peers = chat.nearby.values.where((p) => chat.isOnline(p.id)).toList()..sort((a, b) => a.alias.compareTo(b.alias));
+
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.7),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 8, 8),
+              child: Row(
+                children: [
+                  const Expanded(child: Text('New chat', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600))),
+                  IconButton(tooltip: 'Look again', onPressed: onRefresh, icon: const Icon(Icons.refresh)),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text('Family devices on this Wi-Fi', style: TextStyle(color: style.meta)),
+            ),
+            if (peers.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+                child: Text(
+                  'Nobody found yet. Open Family Chat on the other device, make sure it\'s on the same Wi-Fi, then tap refresh.',
+                  style: TextStyle(color: style.meta, height: 1.4),
+                ),
+              )
+            else
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final p in peers)
+                      ListTile(
+                        leading: ContactAvatar(id: p.id, name: p.alias, online: true),
+                        title: Text(p.alias, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text(p.isMobile ? 'Phone or tablet' : 'Computer'),
+                        onTap: () => onPick(p),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
