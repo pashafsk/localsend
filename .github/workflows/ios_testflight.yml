@@ -12,11 +12,15 @@ name: Offgrid iOS → TestFlight
 # The key needs the "App Manager" (or Admin) role. Create the app record in
 # App Store Connect first, with bundle ID com.nudgeworks.offgrid.
 #
-# Status: prepared before the Apple account existed, so it has not run yet.
-# Run it manually (Actions → this workflow) once the secrets are added.
+# Run it from Actions → this workflow, or by changing .github/ios-testflight-trigger.
 
 on:
   workflow_dispatch:
+  push:
+    branches: [family-chat]
+    paths:
+      - '.github/workflows/ios_testflight.yml'
+      - '.github/ios-testflight-trigger'
 
 env:
   FLUTTER_VERSION: "3.41.9"
