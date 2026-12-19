@@ -21,6 +21,10 @@ const _identityPath = '/familychat/v2/identity';
 const _envelopePath = '/familychat/v2/envelope';
 const _storageKey = 'familychat.v2.conversations';
 const _maxBodyBytes = 12 * 1024 * 1024;
+
+/// UDP port and multicast group for Family Chat's own "I'm here" announcements.
+const _announcePort = 53321;
+final _announceGroup = InternetAddress('224.0.0.169');
 const _uuid = Uuid();
 
 /// Family Chat: end-to-end encrypted messaging between devices on the same
@@ -33,6 +37,9 @@ class ChatService extends Notifier<ChatState> {
   ChatCrypto? _crypto;
   Future<void>? _starting;
   final _resendingTo = <String>{};
+  RawDatagramSocket? _udp;
+  Timer? _presenceTimer;
+  bool _sweeping = false;
 
   @override
   ChatState init() => const ChatState(conversations: {}, nearby: {}, myId: null, myPublicKey: null, serverRunning: false);
@@ -71,6 +78,9 @@ class ChatService extends Notifier<ChatState> {
       startError = null;
       state = state.copyWith(serverRunning: true);
       _logger.info('Family Chat listening on $familyChatPort as ${_crypto!.id}');
+      await _startAnnouncer();
+      _presenceTimer ??= Timer.periodic(const Duration(seconds: 40), (_) => unawaited(discover(full: false)));
+      unawaited(discover());
       server.listen(
         _handleRequest,
         onError: (Object e) => _logger.warning('Chat server error: $e'),
@@ -164,6 +174,12 @@ class ChatService extends Notifier<ChatState> {
       }
 
       if (request.method == 'GET' && request.uri.path == _identityPath) {
+        // A Family Chat device looking for us says who it is, so we see it right away too.
+        final callerKey = request.uri.queryParameters['pub'];
+        final callerHost = request.connectionInfo?.remoteAddress.address;
+        if (callerKey != null && callerHost != null) {
+          unawaited(_notePeer(callerKey, request.uri.queryParameters['alias'] ?? '', callerHost));
+        }
         response.headers.contentType = ContentType.json;
         response.write(jsonEncode({'publicKey': crypto.publicKey, 'alias': _myAlias, 'app': 'familychat', 'v': 2}));
         await response.close();
@@ -245,6 +261,10 @@ class ChatService extends Notifier<ChatState> {
         message: ChatMessage(id: id, fromMe: false, text: text, imagePath: imagePath, sentAt: sentAt, status: ChatMessageStatus.received),
         countUnread: true,
       );
+    } else if (type == 'delete') {
+      // "Delete for everyone": only messages the sender wrote can be removed.
+      final ids = ((payload['ids'] as List?) ?? const []).cast<String>().toSet();
+      _removeMessages(opened.senderId, (m) => !m.fromMe && ids.contains(m.id));
     } else if (type == 'read') {
       final ids = ((payload['ids'] as List?) ?? const []).cast<String>().toSet();
       _updateMessages(opened.senderId, (m) => m.fromMe && ids.contains(m.id) ? m.copyWith(status: ChatMessageStatus.read) : m);
@@ -287,10 +307,18 @@ class ChatService extends Notifier<ChatState> {
     );
   }
 
-  Future<(String, String)?> _fetchIdentity(String host) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+  Uri _identityUri(String host) => Uri(
+    scheme: 'http',
+    host: host,
+    port: familyChatPort,
+    path: _identityPath,
+    queryParameters: {if (_crypto != null) 'pub': _crypto!.publicKey, 'alias': _myAlias},
+  );
+
+  Future<(String, String)?> _fetchIdentity(String host, {Duration timeout = const Duration(seconds: 3)}) async {
+    final client = HttpClient()..connectionTimeout = timeout;
     try {
-      final request = await client.getUrl(Uri(scheme: 'http', host: host, port: familyChatPort, path: _identityPath));
+      final request = await client.getUrl(_identityUri(host));
       final response = await request.close().timeout(const Duration(seconds: 4));
       if (response.statusCode != HttpStatus.ok) {
         await response.drain<void>();
@@ -306,6 +334,189 @@ class ChatService extends Notifier<ChatState> {
       return null; // Not a Family Chat device, or not reachable.
     } finally {
       client.close(force: true);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Family Chat's own discovery (does not depend on LocalSend's scan)
+  // ---------------------------------------------------------------------------
+
+  /// Finds Family Chat devices on this network:
+  /// 1. re-checks devices we already chat with (fast),
+  /// 2. broadcasts an "I'm here" message that others answer,
+  /// 3. with [full], checks every address on the local subnet directly,
+  ///    which works even where routers or phones drop broadcast traffic.
+  Future<void> discover({bool full = true}) async {
+    await start();
+    if (_crypto == null) {
+      return;
+    }
+    final known = {
+      for (final c in state.conversations.values)
+        if (c.lastHost != null) c.lastHost!,
+      for (final p in state.nearby.values) p.host,
+    };
+    await Future.wait(known.map((h) => _probeHost(h)));
+    _announce();
+    if (full) {
+      await _sweepSubnets();
+    }
+  }
+
+  Future<void> _probeHost(String host, {Duration timeout = const Duration(seconds: 3)}) async {
+    final identity = await _fetchIdentity(host, timeout: timeout);
+    if (identity != null) {
+      await _notePeer(identity.$1, identity.$2, host);
+    }
+  }
+
+  Future<void> _notePeer(String publicKey, String alias, String host) async {
+    try {
+      if (base64Decode(publicKey).length != 32) {
+        return;
+      }
+    } catch (_) {
+      return;
+    }
+    final id = await ChatCrypto.idForPublicKey(publicKey);
+    if (id == state.myId) {
+      return;
+    }
+    _markNearby(
+      NearbyPeer(
+        id: id,
+        publicKey: publicKey,
+        alias: alias.trim().isEmpty ? (state.conversations[id]?.peerAlias ?? state.nearby[id]?.alias ?? host) : alias.trim(),
+        host: host,
+        isMobile: state.nearby[id]?.isMobile ?? true,
+        seenAt: DateTime.now(),
+      ),
+    );
+  }
+
+  /// Checks every host of each local /24 network for Family Chat.
+  Future<void> _sweepSubnets() async {
+    if (_sweeping) {
+      return;
+    }
+    _sweeping = true;
+    try {
+      final myAddresses = await _localIPv4s();
+      final targets = <String>{};
+      for (final ip in myAddresses) {
+        final prefix = ip.substring(0, ip.lastIndexOf('.'));
+        for (var i = 1; i < 255; i++) {
+          final candidate = '$prefix.$i';
+          if (candidate != ip) {
+            targets.add(candidate);
+          }
+        }
+      }
+      // Probe in batches so a phone isn't flooded with hundreds of sockets.
+      final list = targets.toList();
+      const batch = 48;
+      for (var i = 0; i < list.length; i += batch) {
+        final chunk = list.sublist(i, i + batch > list.length ? list.length : i + batch);
+        await Future.wait(chunk.map((h) => _probeHost(h, timeout: const Duration(milliseconds: 1200))));
+      }
+    } catch (e) {
+      _logger.warning('Subnet sweep failed: $e');
+    } finally {
+      _sweeping = false;
+    }
+  }
+
+  Future<List<String>> _localIPv4s() async {
+    final result = <String>[];
+    try {
+      final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
+      for (final i in interfaces) {
+        final name = i.name.toLowerCase();
+        // Skip mobile data and VPN tunnels; keep Wi-Fi and Ethernet.
+        if (name.startsWith('rmnet') || name.startsWith('tun') || name.startsWith('ccmni') || name.startsWith('pdp')) {
+          continue;
+        }
+        for (final a in i.addresses) {
+          final ip = a.address;
+          if (ip.startsWith('192.168.') || ip.startsWith('10.') || RegExp(r'^172\.(1[6-9]|2\d|3[01])\.').hasMatch(ip)) {
+            result.add(ip);
+          }
+        }
+      }
+    } catch (e) {
+      _logger.warning('Could not list network interfaces: $e');
+    }
+    return result.take(3).toList();
+  }
+
+  /// This device's local IPv4 addresses, for the Connection help screen.
+  Future<List<String>> localAddresses() => _localIPv4s();
+
+  Future<void> _startAnnouncer() async {
+    if (_udp != null) {
+      return;
+    }
+    try {
+      final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, _announcePort, reuseAddress: true);
+      socket.broadcastEnabled = true;
+      try {
+        socket.joinMulticast(_announceGroup);
+      } catch (e) {
+        _logger.info('Multicast join failed (broadcast still used): $e');
+      }
+      socket.listen((event) {
+        if (event != RawSocketEvent.read) {
+          return;
+        }
+        final datagram = socket.receive();
+        if (datagram == null) {
+          return;
+        }
+        unawaited(_onAnnouncement(datagram));
+      });
+      _udp = socket;
+    } catch (e) {
+      _logger.warning('Could not open announcement socket: $e');
+    }
+  }
+
+  Future<void> _onAnnouncement(Datagram datagram) async {
+    try {
+      final json = jsonDecode(utf8.decode(datagram.data)) as Map<String, dynamic>;
+      if (json['app'] != 'familychat') {
+        return;
+      }
+      final key = json['pub'] as String;
+      if (key == _crypto?.publicKey) {
+        return;
+      }
+      final host = datagram.address.address;
+      // Confirm over HTTP before trusting the address, then answer so they see us too.
+      await _probeHost(host);
+      if (json['reply'] != true) {
+        _sendAnnouncement(datagram.address, reply: true);
+      }
+    } catch (_) {
+      // Not ours.
+    }
+  }
+
+  void _announce() {
+    _sendAnnouncement(InternetAddress('255.255.255.255'));
+    _sendAnnouncement(_announceGroup);
+  }
+
+  void _sendAnnouncement(InternetAddress to, {bool reply = false}) {
+    final socket = _udp;
+    final crypto = _crypto;
+    if (socket == null || crypto == null) {
+      return;
+    }
+    try {
+      final data = utf8.encode(jsonEncode({'app': 'familychat', 'v': 2, 'pub': crypto.publicKey, 'alias': _myAlias, 'reply': reply}));
+      socket.send(data, to, _announcePort);
+    } catch (e) {
+      _logger.info('Announcement to ${to.address} failed: $e');
     }
   }
 
@@ -482,7 +693,45 @@ class ChatService extends Notifier<ChatState> {
     }
   }
 
+  /// Deletes messages on this device; with [forEveryone], also asks the other
+  /// device to remove them (only possible for messages this device sent).
+  Future<bool> deleteMessages(String peerId, Set<String> ids, {bool forEveryone = false}) async {
+    var remoteOk = true;
+    if (forEveryone) {
+      remoteOk = await _sendPayload(peerId, {'type': 'delete', 'ids': ids.toList(), 'alias': _myAlias});
+    }
+    _removeMessages(peerId, (m) => ids.contains(m.id));
+    return remoteOk;
+  }
+
+  /// Removes all messages but keeps the contact.
+  void clearChat(String peerId) {
+    _removeMessages(peerId, (_) => true);
+    final c = state.conversations[peerId];
+    if (c != null) {
+      _put(c.copyWith(unread: 0));
+    }
+  }
+
+  void _removeMessages(String peerId, bool Function(ChatMessage) test) {
+    final c = state.conversations[peerId];
+    if (c == null) {
+      return;
+    }
+    final removed = c.messages.where(test).toList();
+    if (removed.isEmpty) {
+      return;
+    }
+    for (final m in removed) {
+      if (m.imagePath != null) {
+        unawaited(File(m.imagePath!).delete().then((_) => null, onError: (_) => null));
+      }
+    }
+    _put(c.copyWith(messages: c.messages.where((m) => !test(m)).toList()));
+  }
+
   void deleteConversation(String peerId) {
+    clearChat(peerId);
     final conversations = {...state.conversations}..remove(peerId);
     state = state.copyWith(conversations: conversations);
     unawaited(_save());

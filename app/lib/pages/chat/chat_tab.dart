@@ -7,7 +7,6 @@ import 'package:localsend_app/pages/chat/chat_page.dart';
 import 'package:localsend_app/pages/chat/chat_style.dart';
 import 'package:localsend_app/pages/chat/connection_help_page.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
-import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
@@ -31,8 +30,8 @@ class _ChatTabState extends State<ChatTab> with Refena {
       await ref.notifier(chatProvider).start();
       await _refresh();
     });
-    // Keep presence fresh, like "online" in WhatsApp.
-    _timer = Timer.periodic(const Duration(seconds: 45), (_) => _refresh());
+    // Presence is kept fresh by the chat service; re-run the LocalSend hint now and then.
+    _timer = Timer.periodic(const Duration(seconds: 60), (_) => _resolve());
   }
 
   @override
@@ -46,12 +45,8 @@ class _ChatTabState extends State<ChatTab> with Refena {
       return;
     }
     setState(() => _scanning = true);
-    try {
-      await context.global.dispatchAsync(StartSmartScan());
-    } catch (_) {
-      // Shown in LocalSend's discovery logs.
-    }
-    await _resolve();
+    // Family Chat's own discovery; LocalSend's device list is used as an extra hint.
+    await Future.wait([ref.notifier(chatProvider).discover(), _resolve()]);
     if (mounted) {
       setState(() => _scanning = false);
     }

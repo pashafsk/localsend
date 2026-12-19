@@ -2,9 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:localsend_app/chat/chat_provider.dart';
 import 'package:localsend_app/pages/chat/chat_page.dart';
 import 'package:localsend_app/pages/chat/chat_style.dart';
-import 'package:localsend_app/provider/local_ip_provider.dart';
-import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
-import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 
 /// Shows why two devices can't find each other, and lets the user connect by IP.
@@ -17,7 +14,8 @@ class ConnectionHelpPage extends StatefulWidget {
 
 class _ConnectionHelpPageState extends State<ConnectionHelpPage> with Refena {
   final _ipController = TextEditingController();
-  final _results = <String, String>{}; // host -> result
+  final _results = <String, String>{}; // peer id -> result
+  List<String> _myIps = const [];
   bool _checking = false;
   bool _connecting = false;
   String? _connectError;
@@ -43,23 +41,21 @@ class _ConnectionHelpPageState extends State<ConnectionHelpPage> with Refena {
       _results.clear();
     });
     await ref.notifier(chatProvider).start();
-    try {
-      await context.global.dispatchAsync(StartSmartScan());
-    } catch (_) {}
-    final devices = ref.read(nearbyDevicesProvider).allDevices.values.toList();
+    final ips = await ref.notifier(chatProvider).localAddresses();
+    if (mounted) {
+      setState(() => _myIps = ips);
+    }
+    await ref.notifier(chatProvider).discover();
+    // Re-check everyone we know about and record why any of them fail.
+    final peers = ref.read(chatProvider).nearby.values.toList();
     await Future.wait(
-      devices.map((d) async {
-        final host = hostOf(d);
-        if (host == null) {
-          return;
-        }
-        final problem = await ref.notifier(chatProvider).probe(host);
+      peers.map((p) async {
+        final problem = await ref.notifier(chatProvider).probe(p.host);
         if (mounted) {
-          setState(() => _results['${d.alias}|$host'] = problem ?? 'OK');
+          setState(() => _results[p.id] = problem ?? 'OK');
         }
       }),
     );
-    await ref.notifier(chatProvider).resolveDevices(devices);
     if (mounted) {
       setState(() => _checking = false);
     }
@@ -95,9 +91,9 @@ class _ConnectionHelpPageState extends State<ConnectionHelpPage> with Refena {
   Widget build(BuildContext context) {
     final style = ChatStyle.of(context);
     final chat = context.watch(chatProvider);
-    final myIps = context.watch(localIpProvider).localIps;
+    final myIps = _myIps;
     final startError = ref.notifier(chatProvider).startError;
-    final found = context.watch(nearbyDevicesProvider).allDevices.values.toList();
+    final found = chat.nearby.values.toList()..sort((a, b) => a.alias.compareTo(b.alias));
 
     Widget status(bool ok, String title, String subtitle) => ListTile(
       leading: Icon(ok ? Icons.check_circle : Icons.error, color: ok ? ChatStyle.brand : Theme.of(context).colorScheme.error),
@@ -134,23 +130,24 @@ class _ConnectionHelpPageState extends State<ConnectionHelpPage> with Refena {
             title: Text(myIps.isEmpty ? 'No Wi-Fi address found' : 'IP address: ${myIps.join(', ')}'),
             subtitle: const Text('Type this on the other device under "Connect by IP address" if they can\'t find each other.'),
           ),
-          const _Section('Devices found on this Wi-Fi'),
+          const _Section('Family Chat devices found'),
           if (found.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Text(
                 _checking
                     ? 'Looking…'
-                    : 'No devices found. Check that both are on the same Wi-Fi (not a guest network), that Family Chat is open on both, '
-                          'and that "Nearby devices" permission is allowed in Android Settings → Apps → Family Chat → Permissions.',
+                    : 'None found yet. Check that both are on the same Wi-Fi (not a guest network), that Family Chat is open on both, '
+                          'and that "Nearby devices" permission is allowed in Android Settings → Apps → Family Chat → Permissions. '
+                          'You can also connect by IP address below.',
                 style: TextStyle(color: style.meta, height: 1.4),
               ),
             ),
           for (final d in found)
             Builder(
               builder: (context) {
-                final host = hostOf(d) ?? '?';
-                final result = _results['${d.alias}|$host'];
+                final host = d.host;
+                final result = _results[d.id] ?? (chat.isOnline(d.id) ? 'OK' : null);
                 final ok = result == 'OK';
                 return ListTile(
                   leading: Icon(

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:localsend_app/chat/chat_models.dart';
 import 'package:localsend_app/chat/chat_provider.dart';
@@ -23,6 +24,75 @@ class _ChatPageState extends State<ChatPage> with Refena {
   final _controller = TextEditingController();
   bool _hasText = false;
   int _lastReceivedCount = -1;
+
+  /// Ids of messages selected with a long-press.
+  final _selected = <String>{};
+
+  void _toggleSelect(String id) {
+    setState(() {
+      if (!_selected.remove(id)) {
+        _selected.add(id);
+      }
+    });
+  }
+
+  Future<void> _copySelected(List<ChatMessage> messages) async {
+    final text = messages.where((m) => _selected.contains(m.id) && m.text.isNotEmpty).map((m) => m.text).join('\n');
+    await Clipboard.setData(ClipboardData(text: text));
+    setState(_selected.clear);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied')));
+    }
+  }
+
+  Future<void> _deleteSelected(List<ChatMessage> messages) async {
+    final chosen = messages.where((m) => _selected.contains(m.id)).toList();
+    if (chosen.isEmpty) {
+      return;
+    }
+    // Like WhatsApp: "for everyone" only for your own messages that reached them.
+    final canForEveryone = chosen.every((m) => m.fromMe && m.status != ChatMessageStatus.failed && m.status != ChatMessageStatus.sending);
+    final count = chosen.length;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(count == 1 ? 'Delete message?' : 'Delete $count messages?'),
+        actions: [
+          if (canForEveryone) TextButton(onPressed: () => Navigator.of(context).pop('everyone'), child: const Text('Delete for everyone')),
+          TextButton(onPressed: () => Navigator.of(context).pop('me'), child: const Text('Delete for me')),
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        ],
+      ),
+    );
+    if (choice == null) {
+      return;
+    }
+    final ids = chosen.map((m) => m.id).toSet();
+    setState(_selected.clear);
+    final ok = await ref.notifier(chatProvider).deleteMessages(widget.peerId, ids, forEveryone: choice == 'everyone');
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Deleted here. The other device isn\'t reachable right now, so it still has the message.')),
+      );
+    }
+  }
+
+  Future<void> _clearChat() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Clear this chat?'),
+        content: const Text('All messages and photos in this chat are removed from this device.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Clear chat')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      ref.notifier(chatProvider).clearChat(widget.peerId);
+    }
+  }
 
   @override
   void initState() {
@@ -130,9 +200,29 @@ class _ChatPageState extends State<ChatPage> with Refena {
     }
     items.add(const _EncryptionNoticeMarker());
 
-    return Scaffold(
+    final selecting = _selected.isNotEmpty;
+    final selectionBar = AppBar(
+      backgroundColor: style.appBar,
+      foregroundColor: style.onAppBar,
+      leading: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(_selected.clear)),
+      title: Text('${_selected.length}'),
+      actions: [
+        if (messages.any((m) => _selected.contains(m.id) && m.text.isNotEmpty))
+          IconButton(tooltip: 'Copy', icon: const Icon(Icons.copy), onPressed: () => _copySelected(messages)),
+        IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline), onPressed: () => _deleteSelected(messages)),
+      ],
+    );
+
+    return PopScope(
+      canPop: !selecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && selecting) {
+          setState(_selected.clear);
+        }
+      },
+      child: Scaffold(
       backgroundColor: style.wallpaper,
-      appBar: AppBar(
+      appBar: selecting ? selectionBar : AppBar(
         backgroundColor: style.appBar,
         foregroundColor: style.onAppBar,
         titleSpacing: 0,
@@ -157,7 +247,21 @@ class _ChatPageState extends State<ChatPage> with Refena {
             ],
           ),
         ),
-        actions: [IconButton(tooltip: 'Contact info', onPressed: _openInfo, icon: const Icon(Icons.info_outline))],
+        actions: [
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              if (v == 'info') {
+                _openInfo();
+              } else if (v == 'clear') {
+                _clearChat();
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(value: 'info', child: Text('Contact info')),
+              PopupMenuItem(value: 'clear', child: Text('Clear chat')),
+            ],
+          ),
+        ],
       ),
       body: SafeArea(
         child: Column(
@@ -178,7 +282,12 @@ class _ChatPageState extends State<ChatPage> with Refena {
                   final message = item as ChatMessage;
                   return _Bubble(
                     message: message,
-                    onRetry: () => ref.notifier(chatProvider).retry(widget.peerId, message.id),
+                    selected: _selected.contains(message.id),
+                    onLongPress: () => _toggleSelect(message.id),
+                    onTap: selecting
+                        ? () => _toggleSelect(message.id)
+                        : (message.status == ChatMessageStatus.failed ? () => ref.notifier(chatProvider).retry(widget.peerId, message.id) : null),
+                    openPhotoOnTap: !selecting,
                   );
                 },
               ),
@@ -196,6 +305,7 @@ class _ChatPageState extends State<ChatPage> with Refena {
             _InputBar(controller: _controller, hasText: _hasText, onSend: _send, onAttach: _showAttachMenu, style: style),
           ],
         ),
+      ),
       ),
     );
   }
@@ -267,9 +377,12 @@ class _EncryptionNotice extends StatelessWidget {
 
 class _Bubble extends StatelessWidget {
   final ChatMessage message;
-  final VoidCallback onRetry;
+  final bool selected;
+  final VoidCallback onLongPress;
+  final VoidCallback? onTap;
+  final bool openPhotoOnTap;
 
-  const _Bubble({required this.message, required this.onRetry});
+  const _Bubble({required this.message, required this.selected, required this.onLongPress, required this.onTap, required this.openPhotoOnTap});
 
   @override
   Widget build(BuildContext context) {
@@ -288,7 +401,8 @@ class _Bubble extends StatelessWidget {
     final content = <Widget>[
       if (message.imagePath != null)
         GestureDetector(
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => _PhotoViewer(path: message.imagePath!))),
+          onTap: openPhotoOnTap ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => _PhotoViewer(path: message.imagePath!))) : onTap,
+          onLongPress: onLongPress,
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
             child: Image.file(
@@ -313,10 +427,14 @@ class _Bubble extends StatelessWidget {
       Align(alignment: Alignment.bottomRight, widthFactor: 1, child: meta),
     ];
 
-    return Align(
-      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
-        onTap: failed ? onRetry : null,
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: Container(
+        color: selected ? ChatStyle.brand.withValues(alpha: 0.22) : Colors.transparent,
+        child: Align(
+        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
         child: Column(
           crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
           children: [
@@ -344,6 +462,7 @@ class _Bubble extends StatelessWidget {
                 child: Text('Not delivered · tap to retry', style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.error)),
               ),
           ],
+        ),
         ),
       ),
     );
