@@ -47,7 +47,16 @@ class _ContactInfoPageState extends State<ContactInfoPage> with Refena {
           const SizedBox(height: 14),
           Center(child: Text(c.peerAlias, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600))),
           const SizedBox(height: 4),
-          Center(child: Text(online ? 'On this Wi-Fi now' : 'Not on this Wi-Fi right now', style: TextStyle(color: style.meta))),
+          if ((chat.abouts[c.peerId] ?? '').isNotEmpty) ...[
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(chat.abouts[c.peerId]!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15)),
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
+          Center(child: Text(online ? 'On this network now' : 'Not on this network right now', style: TextStyle(color: style.meta))),
           const SizedBox(height: 28),
           const Divider(),
           ListTile(

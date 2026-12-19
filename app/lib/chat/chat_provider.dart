@@ -21,6 +21,9 @@ final _logger = Logger('FamilyChat');
 const familyChatPort = 53320;
 
 const _identityPath = '/familychat/v2/identity';
+const _avatarPath = '/familychat/v2/avatar';
+const _profileKey = 'offgrid.profile';
+const _peerProfilesKey = 'offgrid.peerProfiles';
 const _envelopePath = '/familychat/v2/envelope';
 const _storageKey = 'familychat.v2.conversations';
 const _maxBodyBytes = 12 * 1024 * 1024;
@@ -69,6 +72,7 @@ class ChatService extends Notifier<ChatState> {
         _crypto = await ChatCrypto.loadOrCreate();
         state = state.copyWith(myId: _crypto!.id, myPublicKey: _crypto!.publicKey);
         await _load();
+        await _loadProfiles();
       }
     } catch (e) {
       startError = 'Could not create encryption key: $e';
@@ -192,7 +196,29 @@ class ChatService extends Notifier<ChatState> {
           unawaited(_notePeer(callerKey, request.uri.queryParameters['alias'] ?? '', callerHost));
         }
         response.headers.contentType = ContentType.json;
-        response.write(jsonEncode({'publicKey': crypto.publicKey, 'alias': _myAlias, 'app': 'familychat', 'v': 2}));
+        response.write(
+          jsonEncode({
+            'publicKey': crypto.publicKey,
+            'alias': _myAlias,
+            'about': state.myAbout,
+            'avatar': _myAvatarHash,
+            'app': 'familychat',
+            'v': 2,
+          }),
+        );
+        await response.close();
+        return;
+      }
+
+      if (request.method == 'GET' && request.uri.path == _avatarPath) {
+        final path = state.myAvatarPath;
+        if (path == null || !File(path).existsSync()) {
+          response.statusCode = HttpStatus.notFound;
+          await response.close();
+          return;
+        }
+        response.headers.contentType = ContentType('image', 'jpeg');
+        await response.addStream(File(path).openRead());
         await response.close();
         return;
       }
@@ -238,6 +264,9 @@ class ChatService extends Notifier<ChatState> {
   Future<void> _handlePayload(OpenedEnvelope opened, Map<String, dynamic> payload, String? host) async {
     final alias = (payload['alias'] as String?)?.trim();
     final type = payload['type'];
+    if (host != null && payload.containsKey('avatar')) {
+      unawaited(_noteProfile(opened.senderId, host, payload['avatar'] as String?, payload['about'] as String?));
+    }
 
     if (host != null) {
       _markNearby(
@@ -326,6 +355,178 @@ class ChatService extends Notifier<ChatState> {
       final ids = ((payload['ids'] as List?) ?? const []).cast<String>().toSet();
       _updateMessages(opened.senderId, (m) => m.fromMe && ids.contains(m.id) ? m.copyWith(status: ChatMessageStatus.read) : m);
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Profiles (name, photo, about)
+  // ---------------------------------------------------------------------------
+
+  /// Short hash of this device's photo, taken from its file name ("me_<hash>.jpg").
+  String? get _myAvatarHash => _hashFromPath(state.myAvatarPath);
+
+  static String? _hashFromPath(String? path) {
+    if (path == null) {
+      return null;
+    }
+    final name = path.split(Platform.pathSeparator).last;
+    final match = RegExp(r'_([0-9a-f]{16})\.jpg$').firstMatch(name);
+    return match?.group(1);
+  }
+
+  Future<Directory> _profileDir() async {
+    final dir = Directory('${(await getApplicationDocumentsDirectory()).path}/offgrid_profiles');
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  Future<String> _shortHash(List<int> bytes) async {
+    final digest = await ChatCrypto.sha256Hex(bytes);
+    return digest.substring(0, 16);
+  }
+
+  /// Saves this device's profile. [photoBytes] replaces the photo; [removePhoto] clears it.
+  Future<void> saveProfile({required String name, String about = '', List<int>? photoBytes, bool removePhoto = false}) async {
+    final trimmed = name.trim();
+    if (trimmed.isNotEmpty) {
+      await ref.notifier(settingsProvider).setAlias(trimmed);
+    }
+    String? newPath = state.myAvatarPath;
+    if (removePhoto || photoBytes != null) {
+      if (state.myAvatarPath != null) {
+        try {
+          await File(state.myAvatarPath!).delete();
+        } catch (_) {}
+      }
+      newPath = null;
+    }
+    if (photoBytes != null) {
+      final hash = await _shortHash(photoBytes);
+      final file = File('${(await _profileDir()).path}/me_$hash.jpg');
+      await file.writeAsBytes(photoBytes, flush: true);
+      newPath = file.path;
+    }
+    state = state.copyWith(myAvatarPath: newPath, clearMyAvatar: newPath == null, myAbout: about.trim(), profileDone: true);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_profileKey, jsonEncode({'done': true, 'about': state.myAbout, 'avatar': newPath}));
+
+    // Tell people we chat with, so they see the new name and photo right away.
+    for (final c in state.conversations.values.where((c) => !c.isGroup).toList()) {
+      unawaited(_sendPayload(c.peerId, {'type': 'profile', 'alias': _myAlias}));
+    }
+  }
+
+  /// Records someone's "about" and downloads their photo if it changed.
+  Future<void> _noteProfile(String id, String host, String? avatarHash, String? about) async {
+    if (id == state.myId) {
+      return;
+    }
+    var changed = false;
+    final abouts = {...state.abouts};
+    final avatars = {...state.avatars};
+    if (about != null && abouts[id] != about.trim()) {
+      abouts[id] = about.trim();
+      changed = true;
+    }
+    final currentHash = _hashFromPath(avatars[id]);
+    if (avatarHash == null && avatars.containsKey(id)) {
+      try {
+        await File(avatars[id]!).delete();
+      } catch (_) {}
+      avatars.remove(id);
+      changed = true;
+    } else if (avatarHash != null && avatarHash != currentHash && RegExp(r'^[0-9a-f]{16}$').hasMatch(avatarHash)) {
+      final bytes = await _downloadAvatar(host);
+      if (bytes != null && await _shortHash(bytes) == avatarHash) {
+        final file = File('${(await _profileDir()).path}/${id}_$avatarHash.jpg');
+        await file.writeAsBytes(bytes, flush: true);
+        if (avatars[id] != null) {
+          try {
+            await File(avatars[id]!).delete();
+          } catch (_) {}
+        }
+        avatars[id] = file.path;
+        changed = true;
+      }
+    }
+    if (changed) {
+      state = state.copyWith(avatars: avatars, abouts: abouts);
+      unawaited(_saveProfiles());
+    }
+  }
+
+  Future<List<int>?> _downloadAvatar(String host) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    try {
+      final request = await client.getUrl(Uri(scheme: 'http', host: host, port: familyChatPort, path: _avatarPath));
+      final response = await request.close().timeout(const Duration(seconds: 8));
+      if (response.statusCode != HttpStatus.ok) {
+        await response.drain<void>();
+        return null;
+      }
+      final bytes = <int>[];
+      await for (final chunk in response) {
+        bytes.addAll(chunk);
+        if (bytes.length > 2 * 1024 * 1024) {
+          return null; // Profile photos are small; refuse anything big.
+        }
+      }
+      return bytes;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> _loadProfiles() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final mine = prefs.getString(_profileKey);
+      if (mine == null) {
+        state = state.copyWith(profileDone: false);
+      } else {
+        final json = jsonDecode(mine) as Map<String, dynamic>;
+        final avatar = json['avatar'] as String?;
+        state = state.copyWith(
+          profileDone: json['done'] as bool? ?? true,
+          myAbout: json['about'] as String? ?? '',
+          myAvatarPath: avatar != null && File(avatar).existsSync() ? avatar : null,
+        );
+      }
+      final peers = prefs.getString(_peerProfilesKey);
+      if (peers != null) {
+        final json = jsonDecode(peers) as Map<String, dynamic>;
+        final avatars = <String, String>{};
+        final abouts = <String, String>{};
+        for (final e in json.entries) {
+          final v = Map<String, dynamic>.from(e.value as Map);
+          final path = v['avatar'] as String?;
+          if (path != null && File(path).existsSync()) {
+            avatars[e.key] = path;
+          }
+          final about = v['about'] as String?;
+          if (about != null) {
+            abouts[e.key] = about;
+          }
+        }
+        state = state.copyWith(avatars: avatars, abouts: abouts);
+      }
+    } catch (e) {
+      _logger.warning('Could not load profiles: $e');
+    }
+  }
+
+  Future<void> _saveProfiles() async {
+    try {
+      final ids = {...state.avatars.keys, ...state.abouts.keys};
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _peerProfilesKey,
+        jsonEncode({
+          for (final id in ids) id: {'avatar': state.avatars[id], 'about': state.abouts[id]},
+        }),
+      );
+    } catch (_) {}
   }
 
   // ---------------------------------------------------------------------------
@@ -592,7 +793,7 @@ class ChatService extends Notifier<ChatState> {
     queryParameters: {if (_crypto != null) 'pub': _crypto!.publicKey, 'alias': _myAlias},
   );
 
-  Future<(String, String)?> _fetchIdentity(String host, {Duration timeout = const Duration(seconds: 3)}) async {
+  Future<(String, String, String?, String?)?> _fetchIdentity(String host, {Duration timeout = const Duration(seconds: 3)}) async {
     final client = HttpClient()..connectionTimeout = timeout;
     try {
       final request = await client.getUrl(_identityUri(host));
@@ -606,7 +807,7 @@ class ChatService extends Notifier<ChatState> {
       if (key == null || base64Decode(key).length != 32) {
         return null;
       }
-      return (key, (json['alias'] as String?)?.trim() ?? '');
+      return (key, (json['alias'] as String?)?.trim() ?? '', json['avatar'] as String?, json['about'] as String?);
     } catch (_) {
       return null; // Not a Offgrid device, or not reachable.
     } finally {
@@ -644,6 +845,8 @@ class ChatService extends Notifier<ChatState> {
     final identity = await _fetchIdentity(host, timeout: timeout);
     if (identity != null) {
       await _notePeer(identity.$1, identity.$2, host);
+      final id = await ChatCrypto.idForPublicKey(identity.$1);
+      unawaited(_noteProfile(id, host, identity.$3, identity.$4));
     }
   }
 
@@ -962,7 +1165,8 @@ class ChatService extends Notifier<ChatState> {
 
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
     try {
-      final envelope = await crypto.seal(publicKey, utf8.encode(jsonEncode(payload)));
+      final withProfile = {...payload, 'avatar': _myAvatarHash, 'about': state.myAbout};
+      final envelope = await crypto.seal(publicKey, utf8.encode(jsonEncode(withProfile)));
       final request = await client.postUrl(Uri(scheme: 'http', host: host, port: familyChatPort, path: _envelopePath));
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode(envelope));

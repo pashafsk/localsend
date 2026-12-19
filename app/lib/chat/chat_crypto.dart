@@ -61,6 +61,12 @@ class ChatCrypto {
     return hash.bytes.take(10).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
 
+  /// Hex SHA-256 of [bytes].
+  static Future<String> sha256Hex(List<int> bytes) async {
+    final hash = await Sha256().hash(bytes);
+    return hash.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
   /// A number both people can compare to confirm no one swapped keys.
   /// Same result on both devices: the keys are sorted before hashing.
   static Future<String> safetyNumber(String publicKeyA, String publicKeyB) async {

@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:localsend_app/chat/chat_provider.dart';
+import 'package:refena_flutter/refena_flutter.dart';
 
 /// Colors and small helpers shared by the Offgrid screens.
 class ChatStyle {
@@ -59,16 +63,21 @@ class ContactAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chat = context.watch(chatProvider);
+    final photo = id == chat.myId ? chat.myAvatarPath : chat.avatars[id];
     return Stack(
       clipBehavior: Clip.none,
       children: [
         CircleAvatar(
           radius: radius,
           backgroundColor: avatarColor(id),
-          child: Text(
-            initialsOf(name),
-            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: radius * 0.75),
-          ),
+          backgroundImage: photo != null ? FileImage(File(photo)) : null,
+          child: photo != null
+              ? null
+              : Text(
+                  initialsOf(name),
+                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: radius * 0.75),
+                ),
         ),
         if (online)
           Positioned(

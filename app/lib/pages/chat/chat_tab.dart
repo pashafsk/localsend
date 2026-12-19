@@ -7,6 +7,7 @@ import 'package:localsend_app/pages/chat/chat_page.dart';
 import 'package:localsend_app/pages/chat/chat_style.dart';
 import 'package:localsend_app/pages/chat/connection_help_page.dart';
 import 'package:localsend_app/pages/chat/new_group_page.dart';
+import 'package:localsend_app/pages/chat/profile_page.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:refena_flutter/refena_flutter.dart';
@@ -29,6 +30,10 @@ class _ChatTabState extends State<ChatTab> with Refena {
     super.initState();
     ensureRef((ref) async {
       await ref.notifier(chatProvider).start();
+      if (mounted && !ref.read(chatProvider).profileDone) {
+        // First launch: pick a name and photo before anything else.
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProfilePage(firstRun: true), fullscreenDialog: true));
+      }
       await _refresh();
     });
     // Presence is kept fresh by the chat service; re-run the LocalSend hint now and then.
@@ -76,30 +81,7 @@ class _ChatTabState extends State<ChatTab> with Refena {
   }
 
   Future<void> _editName() async {
-    final controller = TextEditingController(text: ref.read(settingsProvider).alias);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Your name'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(hintText: 'e.g. Mom, Dad, Sara'),
-          onSubmitted: (v) => Navigator.of(context).pop(v),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(context).pop(controller.text), child: const Text('Save')),
-        ],
-      ),
-    );
-    if (name != null && name.trim().isNotEmpty) {
-      await ref.notifier(settingsProvider).setAlias(name.trim());
-      if (mounted) {
-        setState(() {});
-      }
-    }
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProfilePage()));
   }
 
   void _showNewChat() {
@@ -253,7 +235,7 @@ class _Header extends StatelessWidget {
               },
               itemBuilder: (context) => const [
                 PopupMenuItem(value: 'group', child: Text('New group')),
-                PopupMenuItem(value: 'name', child: Text('Change my name')),
+                PopupMenuItem(value: 'name', child: Text('Profile')),
                 PopupMenuItem(value: 'help', child: Text('Connection help')),
               ],
             ),

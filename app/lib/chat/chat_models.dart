@@ -229,12 +229,30 @@ class ChatState {
   /// Whether the chat server is listening.
   final bool serverRunning;
 
+  /// Profile photos of other people: id -> local file path.
+  final Map<String, String> avatars;
+
+  /// "About" lines of other people: id -> text.
+  final Map<String, String> abouts;
+
+  /// This device's own profile.
+  final String? myAvatarPath;
+  final String myAbout;
+
+  /// Whether the first-run profile setup was completed.
+  final bool profileDone;
+
   const ChatState({
     required this.conversations,
     required this.nearby,
     required this.myId,
     required this.myPublicKey,
     required this.serverRunning,
+    this.avatars = const {},
+    this.abouts = const {},
+    this.myAvatarPath,
+    this.myAbout = '',
+    this.profileDone = true,
   });
 
   int get totalUnread => conversations.values.fold(0, (sum, c) => sum + c.unread);
@@ -250,6 +268,12 @@ class ChatState {
     String? myId,
     String? myPublicKey,
     bool? serverRunning,
+    Map<String, String>? avatars,
+    Map<String, String>? abouts,
+    String? myAvatarPath,
+    bool clearMyAvatar = false,
+    String? myAbout,
+    bool? profileDone,
   }) {
     return ChatState(
       conversations: conversations ?? this.conversations,
@@ -257,6 +281,11 @@ class ChatState {
       myId: myId ?? this.myId,
       myPublicKey: myPublicKey ?? this.myPublicKey,
       serverRunning: serverRunning ?? this.serverRunning,
+      avatars: avatars ?? this.avatars,
+      abouts: abouts ?? this.abouts,
+      myAvatarPath: clearMyAvatar ? null : (myAvatarPath ?? this.myAvatarPath),
+      myAbout: myAbout ?? this.myAbout,
+      profileDone: profileDone ?? this.profileDone,
     );
   }
 }
