@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
@@ -243,6 +244,22 @@ Future<void> _pickFolder(BuildContext context, Ref ref) async {
 }
 
 Future<void> _pickMedia(BuildContext context, Ref ref) async {
+  if (checkPlatform([TargetPlatform.android])) {
+    // Offgrid: Android's system photo picker needs no media permission (Google Play photo/video policy).
+    final picked = await ImagePicker().pickMultipleMedia(requestFullMetadata: false);
+    if (picked.isNotEmpty) {
+      await ref
+          .redux(selectedSendingFilesProvider)
+          .dispatchAsync(
+            AddFilesAction(
+              files: picked,
+              converter: CrossFileConverters.convertXFile,
+            ),
+          );
+    }
+    return;
+  }
+
   if (checkPlatform([TargetPlatform.android])) {
     await PhotoManager.requestPermissionExtend(
       requestOption: const PermissionRequestOption(
