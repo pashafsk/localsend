@@ -86,7 +86,10 @@ jobs:
             -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
             DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic \
-            archive | tail -40
+            archive > "$RUNNER_TEMP/archive.log" 2>&1 || {
+              grep -E "error:|error -|No profiles|requires a provisioning|Signing|certificate" "$RUNNER_TEMP/archive.log" | sort -u | head -25 | while IFS= read -r l; do echo "::error::$l"; done
+              tail -60 "$RUNNER_TEMP/archive.log"; exit 1; }
+          tail -20 "$RUNNER_TEMP/archive.log"
 
       - name: Export and upload to App Store Connect
         working-directory: app/ios
@@ -109,7 +112,11 @@ jobs:
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Offgrid.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
+            > "$RUNNER_TEMP/export.log" 2>&1 || {
+              grep -iE "error|failed|profile|certificate" "$RUNNER_TEMP/export.log" | sort -u | head -25 | while IFS= read -r l; do echo "::error::$l"; done
+              tail -60 "$RUNNER_TEMP/export.log"; exit 1; }
+          tail -20 "$RUNNER_TEMP/export.log"
           echo "Uploaded. The build appears in App Store Connect → TestFlight after Apple finishes processing (5–30 min)."
 
       - name: Remove API key
