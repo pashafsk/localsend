@@ -62,7 +62,7 @@ jobs:
           mkdir -p docs/offgrid/screenshots/raw
           cp /tmp/test-log.txt docs/offgrid/screenshots/test-log.txt 2>/dev/null || true
           # Store-ready versions with headlines (exact store pixel sizes).
-          python3 tools/offgrid/caption_screenshots.py docs/offgrid/screenshots/raw docs/offgrid/screenshots || true
+          python3 tools/offgrid/caption_screenshots.py docs/offgrid/screenshots/raw docs/offgrid/screenshots 2>&1 | tee docs/offgrid/screenshots/caption-log.txt || true
           if [ -d app/screenshots/goldens ]; then cp -r app/screenshots/goldens/* docs/offgrid/screenshots/raw/; fi
           git config user.name "offgrid-bot"
           git config user.email "offgrid-bot@users.noreply.github.com"
