@@ -1,0 +1,62 @@
+name: Offgrid store screenshots
+
+# Renders the real Offgrid screens with demo data at App Store and Google Play sizes
+# and commits them to docs/offgrid/screenshots/raw (plus the test log).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [family-chat]
+    paths:
+      - 'app/screenshots/**'
+      - 'app/lib/pages/chat/**'
+      - 'app/lib/chat/**'
+      - '.github/workflows/store_screenshots.yml'
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: "3.41.9"
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          ref: family-chat
+
+      - name: Install Roboto font
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-roboto
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Dependencies
+        working-directory: app
+        run: flutter pub get
+
+      - name: Render screenshots
+        working-directory: app
+        continue-on-error: true
+        run: |
+          mkdir -p ../docs/offgrid/screenshots
+          flutter test screenshots/store_screenshots_test.dart --update-goldens 2>&1 | tee ../docs/offgrid/screenshots/test-log.txt
+
+      - name: Commit screenshots
+        run: |
+          mkdir -p docs/offgrid/screenshots/raw
+          if [ -d app/screenshots/goldens ]; then cp -r app/screenshots/goldens/* docs/offgrid/screenshots/raw/; fi
+          git config user.name "offgrid-bot"
+          git config user.email "offgrid-bot@users.noreply.github.com"
+          git add docs/offgrid/screenshots
+          git commit -m "Offgrid: store screenshots" || echo "No changes"
+          git pull --rebase origin family-chat
+          git push origin HEAD:family-chat
