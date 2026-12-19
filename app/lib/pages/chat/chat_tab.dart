@@ -5,6 +5,7 @@ import 'package:localsend_app/chat/chat_models.dart';
 import 'package:localsend_app/chat/chat_provider.dart';
 import 'package:localsend_app/pages/chat/chat_page.dart';
 import 'package:localsend_app/pages/chat/chat_style.dart';
+import 'package:localsend_app/pages/chat/connection_help_page.dart';
 import 'package:localsend_app/provider/network/nearby_devices_provider.dart';
 import 'package:localsend_app/provider/network/scan_facade.dart';
 import 'package:localsend_app/provider/settings_provider.dart';
@@ -65,6 +66,10 @@ class _ChatTabState extends State<ChatTab> with Refena {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatPage(peerId: peerId)));
   }
 
+  void _openHelp() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ConnectionHelpPage()));
+  }
+
   void _startChatWith(NearbyPeer peer) {
     ref.notifier(chatProvider).ensureConversation(peer);
     _openChat(peer.id);
@@ -108,6 +113,10 @@ class _ChatTabState extends State<ChatTab> with Refena {
           _startChatWith(peer);
         },
         onRefresh: _refresh,
+        onHelp: () {
+          Navigator.of(sheetContext).pop();
+          _openHelp();
+        },
       ),
     );
   }
@@ -148,13 +157,13 @@ class _ChatTabState extends State<ChatTab> with Refena {
       children: [
         Column(
           children: [
-            _Header(style: style, scanning: _scanning, onRefresh: _refresh, onEditName: _editName),
+            _Header(style: style, scanning: _scanning, onRefresh: _refresh, onEditName: _editName, onHelp: _openHelp),
             Expanded(
               child: RefreshIndicator(
                 color: ChatStyle.brand,
                 onRefresh: _refresh,
                 child: conversations.isEmpty
-                    ? _EmptyState(nearbyCount: chat.nearby.length, onStart: _showNewChat)
+                    ? _EmptyState(nearbyCount: chat.nearby.length, onStart: _showNewChat, onHelp: _openHelp)
                     : ListView.builder(
                         padding: const EdgeInsets.only(bottom: 96),
                         itemCount: conversations.length + 1,
@@ -197,8 +206,9 @@ class _Header extends StatelessWidget {
   final bool scanning;
   final VoidCallback onRefresh;
   final VoidCallback onEditName;
+  final VoidCallback onHelp;
 
-  const _Header({required this.style, required this.scanning, required this.onRefresh, required this.onEditName});
+  const _Header({required this.style, required this.scanning, required this.onRefresh, required this.onEditName, required this.onHelp});
 
   @override
   Widget build(BuildContext context) {
@@ -223,9 +233,14 @@ class _Header extends StatelessWidget {
               onSelected: (v) {
                 if (v == 'name') {
                   onEditName();
+                } else if (v == 'help') {
+                  onHelp();
                 }
               },
-              itemBuilder: (context) => const [PopupMenuItem(value: 'name', child: Text('Change my name'))],
+              itemBuilder: (context) => const [
+                PopupMenuItem(value: 'name', child: Text('Change my name')),
+                PopupMenuItem(value: 'help', child: Text('Connection help')),
+              ],
             ),
           ],
         ),
@@ -357,8 +372,9 @@ class StatusTicks extends StatelessWidget {
 class _EmptyState extends StatelessWidget {
   final int nearbyCount;
   final VoidCallback onStart;
+  final VoidCallback onHelp;
 
-  const _EmptyState({required this.nearbyCount, required this.onStart});
+  const _EmptyState({required this.nearbyCount, required this.onStart, required this.onHelp});
 
   @override
   Widget build(BuildContext context) {
@@ -385,7 +401,11 @@ class _EmptyState extends StatelessWidget {
             label: Text(nearbyCount == 0 ? 'Start a chat' : 'Start a chat ($nearbyCount nearby)'),
           ),
         ),
-        const SizedBox(height: 32),
+        const SizedBox(height: 8),
+        Center(
+          child: TextButton.icon(onPressed: onHelp, icon: const Icon(Icons.help_outline), label: const Text('Can\'t find each other?')),
+        ),
+        const SizedBox(height: 24),
         const _EncryptionFooter(),
       ],
     );
@@ -415,8 +435,9 @@ class _EncryptionFooter extends StatelessWidget {
 class _NewChatSheet extends StatelessWidget {
   final void Function(NearbyPeer) onPick;
   final Future<void> Function() onRefresh;
+  final VoidCallback onHelp;
 
-  const _NewChatSheet({required this.onPick, required this.onRefresh});
+  const _NewChatSheet({required this.onPick, required this.onRefresh, required this.onHelp});
 
   @override
   Widget build(BuildContext context) {
@@ -467,6 +488,12 @@ class _NewChatSheet extends StatelessWidget {
                   ],
                 ),
               ),
+            ListTile(
+              leading: const CircleAvatar(child: Icon(Icons.lan_outlined)),
+              title: const Text('Connect by IP address'),
+              subtitle: const Text('If a device doesn\'t show up here'),
+              onTap: onHelp,
+            ),
           ],
         ),
       ),

@@ -42,27 +42,111 @@ class ChatService extends Notifier<ChatState> {
     return alias.isEmpty ? 'Family member' : alias;
   }
 
-  /// Loads keys and history and starts the chat server. Safe to call repeatedly.
+  /// Why the chat server is not running, for the Connection help screen.
+  String? startError;
+
+  /// Loads keys and history and starts the chat server. Safe to call repeatedly;
+  /// a failed start is retried on the next call.
   Future<void> start() => _starting ??= _start();
 
   Future<void> _start() async {
     try {
-      _crypto = await ChatCrypto.loadOrCreate();
-      state = state.copyWith(myId: _crypto!.id, myPublicKey: _crypto!.publicKey);
+      if (_crypto == null) {
+        _crypto = await ChatCrypto.loadOrCreate();
+        state = state.copyWith(myId: _crypto!.id, myPublicKey: _crypto!.publicKey);
+        await _load();
+      }
     } catch (e) {
-      _logger.severe('Could not load chat identity key: $e');
+      startError = 'Could not create encryption key: $e';
+      _logger.severe(startError);
+      _starting = null;
       return;
     }
-    await _load();
+    if (_server != null) {
+      return;
+    }
     try {
       final server = await HttpServer.bind(InternetAddress.anyIPv4, familyChatPort, shared: true);
       _server = server;
+      startError = null;
       state = state.copyWith(serverRunning: true);
       _logger.info('Family Chat listening on $familyChatPort as ${_crypto!.id}');
-      server.listen(_handleRequest, onError: (Object e) => _logger.warning('Chat server error: $e'));
+      server.listen(
+        _handleRequest,
+        onError: (Object e) => _logger.warning('Chat server error: $e'),
+        onDone: () {
+          // The OS closed the socket (e.g. network change): allow a restart.
+          _server = null;
+          _starting = null;
+          state = state.copyWith(serverRunning: false);
+        },
+      );
     } catch (e) {
-      _logger.severe('Could not start Family Chat server: $e');
+      startError = 'Could not open chat port $familyChatPort: $e';
+      _logger.severe(startError);
+      _starting = null;
     }
+  }
+
+  /// Checks whether a Family Chat device answers at [host].
+  /// Returns null on success, else a short reason.
+  Future<String?> probe(String host) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+    try {
+      final request = await client.getUrl(Uri(scheme: 'http', host: host, port: familyChatPort, path: _identityPath));
+      final response = await request.close().timeout(const Duration(seconds: 5));
+      final body = await utf8.decoder.bind(response).join();
+      if (response.statusCode != HttpStatus.ok) {
+        return 'Answered with error ${response.statusCode}';
+      }
+      final key = (jsonDecode(body) as Map<String, dynamic>)['publicKey'];
+      return key is String ? null : 'Answered, but not as Family Chat';
+    } on SocketException catch (e) {
+      final msg = e.osError?.message ?? e.message;
+      if (msg.toLowerCase().contains('refused')) {
+        return 'Device found, but Family Chat isn\'t running on it (connection refused)';
+      }
+      if (msg.toLowerCase().contains('permission') || msg.toLowerCase().contains('not permitted')) {
+        return 'Blocked: allow "Nearby devices / Local network" permission for Family Chat';
+      }
+      return 'Could not connect: $msg';
+    } on TimeoutException {
+      return 'No answer (timed out). A firewall, guest Wi-Fi or "client isolation" on the router may block devices from talking.';
+    } catch (e) {
+      return 'Failed: $e';
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Connects to a Family Chat device by IP address, bypassing discovery.
+  /// Returns the peer on success; throws a readable message on failure.
+  Future<NearbyPeer> connectByAddress(String host) async {
+    await start();
+    final trimmed = host.trim();
+    final problem = await probe(trimmed);
+    if (problem != null) {
+      throw problem;
+    }
+    final identity = await _fetchIdentity(trimmed);
+    if (identity == null) {
+      throw 'Could not read the device\'s key';
+    }
+    final id = await ChatCrypto.idForPublicKey(identity.$1);
+    if (id == state.myId) {
+      throw 'That address is this device';
+    }
+    final peer = NearbyPeer(
+      id: id,
+      publicKey: identity.$1,
+      alias: identity.$2.isEmpty ? trimmed : identity.$2,
+      host: trimmed,
+      isMobile: true,
+      seenAt: DateTime.now(),
+    );
+    _markNearby(peer);
+    ensureConversation(peer);
+    return peer;
   }
 
   // ---------------------------------------------------------------------------
