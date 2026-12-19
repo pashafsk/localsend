@@ -289,7 +289,7 @@ class _Translations$networkInterfacesPage$es_ES extends Translations$networkInte
   String get title => 'Interfaces de la red';
   @override
   String get info =>
-      'De forma predeterminada, LocalSend utiliza todas las interfaces de red disponibles. Aquí puede desactivar las redes no deseadas. Debe reiniciar el servidor para aplicar los cambios.';
+      'De forma predeterminada, Offgrid utiliza todas las interfaces de red disponibles. Aquí puede desactivar las redes no deseadas. Debe reiniciar el servidor para aplicar los cambios.';
   @override
   String get preview => 'Vista previa';
   @override
@@ -416,7 +416,7 @@ class _Translations$receiveOptionsPage$es_ES extends Translations$receiveOptions
   @override
   String get destination => _root.settingsTab.receive.destination;
   @override
-  String get appDirectory => '(Carpeta LocalSend)';
+  String get appDirectory => '(Carpeta Offgrid)';
   @override
   String get saveToGallery => _root.settingsTab.receive.saveToGallery;
   @override
@@ -495,7 +495,7 @@ class _Translations$webSharePage$es_ES extends Translations$webSharePage$en {
   @override
   String pinHint({required Object pin}) => 'El PIN es "${pin}"';
   @override
-  String get encryptionHint => 'LocalSend utiliza un certificado autofirmado. Necesitas aceptarlo en el navegador.';
+  String get encryptionHint => 'Offgrid utiliza un certificado autofirmado. Necesitas aceptarlo en el navegador.';
   @override
   String pendingRequests({required Object n}) => 'Solicitudes pendientes: ${n}';
 }
@@ -519,10 +519,10 @@ class _Translations$aboutPage$es_ES extends Translations$aboutPage$en {
 
   // Translations
   @override
-  String get title => 'Sobre LocalSend';
+  String get title => 'Sobre Offgrid';
   @override
   List<String> get description => [
-    'LocalSend es una aplicación libre, de código abierto, que te permite compartir archivos y mensajes de forma segura con dispositivos cercanos a través de tu red local sin necesidad de conexión a Internet.',
+    'Offgrid es una aplicación libre, de código abierto, que te permite compartir archivos y mensajes de forma segura con dispositivos cercanos a través de tu red local sin necesidad de conexión a Internet.',
     'Está disponible para Android, iOS, macOS, Windows y Linux. Puedes encontrar todas las opciones de descarga en la página web oficial.',
   ];
   @override
@@ -546,7 +546,7 @@ class _Translations$donationPage$es_ES extends Translations$donationPage$en {
   String get title => 'Donar';
   @override
   String get info =>
-      'LocalSend es libre, open source y no contiene anuncios. Si te gusta la aplicación puedes ayudar al desarrollo con una donación.';
+      'Offgrid es libre, open source y no contiene anuncios. Si te gusta la aplicación puedes ayudar al desarrollo con una donación.';
   @override
   String donate({required Object amount}) => 'Donar ${amount}';
   @override
@@ -666,7 +666,7 @@ class _Translations$tray$es_ES extends Translations$tray$en {
   @override
   String get open => _root.general.open;
   @override
-  String get close => 'Cerrar LocalSend';
+  String get close => 'Cerrar Offgrid';
   @override
   String get closeWindows => 'Cerrar';
 }
@@ -882,7 +882,7 @@ class _Translations$settingsTab$general$es_ES extends Translations$settingsTab$g
   @override
   String get launchMinimized => 'Inicio automático: Iniciar minimizado';
   @override
-  String get showInContextMenu => 'Mostrar LocalSend en el menú contextual';
+  String get showInContextMenu => 'Mostrar Offgrid en el menú contextual';
   @override
   String get softwareRendering => 'Renderizado por software';
   @override
@@ -989,7 +989,7 @@ class _Translations$settingsTab$other$es_ES extends Translations$settingsTab$oth
   @override
   String get title => 'Otros';
   @override
-  String get support => 'Apoya a LocalSend';
+  String get support => 'Apoya a Offgrid';
   @override
   String get donate => 'Donar';
   @override
@@ -1376,7 +1376,7 @@ class _Translations$dialogs$localNetworkUnauthorized$es_ES extends Translations$
   String get title => _root.dialogs.noPermission.title;
   @override
   String get description =>
-      'LocalSend no puede encontrar otros dispositivos sin tener permiso para escanear la red local. Por favor, concede este permiso en los ajustes.';
+      'Offgrid no puede encontrar otros dispositivos sin tener permiso para escanear la red local. Por favor, concede este permiso en los ajustes.';
   @override
   String get gotoSettings => 'Ajustes';
 }
@@ -1520,7 +1520,7 @@ class _Translations$dialogs$sendModeHelp$es_ES extends Translations$dialogs$send
   String get multiple => 'Enviar archivos a múltiples destinos. La selección no se borrará.';
   @override
   String get link =>
-      'Los destinatarios que no tengan LocalSend instalado pueden descargar los archivos seleccionados abriendo el enlace en su navegador.';
+      'Los destinatarios que no tengan Offgrid instalado pueden descargar los archivos seleccionados abriendo el enlace en su navegador.';
 }
 
 // Path: dialogs.zoom

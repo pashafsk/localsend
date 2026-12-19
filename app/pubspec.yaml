@@ -119,6 +119,7 @@ flutter:
   assets:
     - assets/img/
     - assets/CHANGELOG.md
+    - assets/licenses/
 
 flutter_gen:
   line_length: 150

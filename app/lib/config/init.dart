@@ -319,7 +319,9 @@ Future<void> postInit(BuildContext context, Ref ref, bool appStart) async {
   }
 
   final version = (await ref.future(versionProvider)).version;
-  if (!ref.read(persistenceProvider).isFirstAppStart) {
+  // Offgrid: LocalSend's "What's new" pages and changelog banner are not shown.
+  const showLocalSendWhatsNew = false;
+  if (showLocalSendWhatsNew && !ref.read(persistenceProvider).isFirstAppStart) {
     final lastVersion = ref.read(persistenceProvider).getWhatsNew();
     WhatsNewPage? whatsNew = WhatsNewPage.fromLastVersion(lastVersion: lastVersion);
     if (whatsNew != null) {

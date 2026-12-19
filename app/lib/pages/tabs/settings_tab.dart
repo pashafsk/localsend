@@ -1,11 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/model/persistence/color_mode.dart';
-import 'package:localsend_app/pages/about/about_page.dart';
-import 'package:localsend_app/pages/changelog_page.dart';
-import 'package:localsend_app/pages/donation/donation_page.dart';
 import 'package:localsend_app/pages/settings/network_interfaces_page.dart';
 import 'package:localsend_app/pages/tabs/settings_tab_controller.dart';
 import 'package:localsend_app/provider/network/server/server_provider.dart';
@@ -542,17 +540,25 @@ class SettingsTab extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 0),
               children: [
                 _ButtonEntry(
-                  label: t.aboutPage.title,
+                  label: t.settingsTab.other.support,
                   buttonLabel: t.general.open,
                   onTap: () async {
-                    await context.push(() => const AboutPage());
+                    await launchUrl(
+                      Uri.parse('https://github.com/pashafsk/localsend/blob/family-chat/docs/offgrid/support.md'),
+                      mode: LaunchMode.externalApplication,
+                    );
                   },
                 ),
                 _ButtonEntry(
-                  label: t.settingsTab.other.support,
-                  buttonLabel: t.settingsTab.other.donate,
+                  label: 'Open-source licenses',
+                  buttonLabel: t.general.open,
                   onTap: () async {
-                    await context.push(() => const DonationPage());
+                    _registerOffgridLicenses();
+                    showLicensePage(
+                      context: context,
+                      applicationName: 'Offgrid',
+                      applicationLegalese: '© ${DateTime.now().year} Nudgeworks\nBased on LocalSend (Apache License 2.0)',
+                    );
                   },
                 ),
                 _ButtonEntry(
@@ -606,20 +612,8 @@ class SettingsTab extends StatelessWidget {
                   orElse: () => Container(),
                 ),
             Text(
-              '© ${DateTime.now().year} Tien Nam Do',
+              '© ${DateTime.now().year} Nudgeworks',
               textAlign: TextAlign.center,
-            ),
-            Center(
-              child: TextButton.icon(
-                style: TextButton.styleFrom(
-                  foregroundColor: Theme.of(context).colorScheme.onSurface,
-                ),
-                onPressed: () async {
-                  await context.push(() => const ChangelogPage());
-                },
-                icon: const Icon(Icons.history),
-                label: Text(t.changelogPage.title),
-              ),
             ),
             const SizedBox(height: 80),
           ],
@@ -831,4 +825,20 @@ extension on ColorMode {
       ColorMode.custom => t.settingsTab.general.colorOptions.custom,
     };
   }
+}
+
+
+bool _offgridLicensesRegistered = false;
+
+/// Offgrid is built on LocalSend (Apache License 2.0), whose license requires keeping its notice.
+/// It is listed on the open-source licenses screen with the other components.
+void _registerOffgridLicenses() {
+  if (_offgridLicensesRegistered) {
+    return;
+  }
+  _offgridLicensesRegistered = true;
+  LicenseRegistry.addLicense(() async* {
+    final text = await rootBundle.loadString('assets/licenses/LOCALSEND_LICENSE.txt');
+    yield LicenseEntryWithLineBreaks(['LocalSend (Offgrid is based on LocalSend)'], text);
+  });
 }
