@@ -62,6 +62,7 @@ const _devices = [
 // ---------------------------------------------------------------------------
 
 const _me = 'me0000000000000000';
+const _momId = '7a3f9c21e4b8d05f6a12';
 final _myKey = base64Encode(List.filled(32, 7));
 String _key(int n) => base64Encode(List.filled(32, n));
 
@@ -91,7 +92,7 @@ GroupMember _member(String id, int key, String name) => GroupMember(id: id, publ
 
 ChatState _demoState(String photoPath) {
   final mom = Conversation(
-    peerId: 'mom',
+    peerId: _momId,
     peerPublicKey: _key(1),
     peerAlias: 'Mom',
     lastHost: '192.168.43.12',
@@ -152,7 +153,7 @@ ChatState _demoState(String photoPath) {
     verified: false,
     unread: 0,
     isGroup: true,
-    members: [_member(_me, 7, 'Sara'), _member('mom', 1, 'Mom'), _member('dad', 2, 'Dad'), _member('leo', 3, 'Leo')],
+    members: [_member(_me, 7, 'Sara'), _member(_momId, 1, 'Mom'), _member('dad', 2, 'Dad'), _member('leo', 3, 'Leo')],
     messages: [_in('f1', 'Movie night tomorrow?', _yesterday(20, 15), from: 'leo', fromName: 'Leo')],
   );
 
@@ -172,11 +173,11 @@ ChatState _demoState(String photoPath) {
 
   return ChatState(
     conversations: {for (final c in [mom, camp, dad, family, desk]) c.peerId: c},
-    nearby: {'mom': peer('mom', 1, 'Mom'), 'dad': peer('dad', 2, 'Dad'), 'leo': peer('leo', 3, 'Leo')},
+    nearby: {_momId: peer(_momId, 1, 'Mom'), 'dad': peer('dad', 2, 'Dad'), 'leo': peer('leo', 3, 'Leo')},
     myId: _me,
     myPublicKey: _myKey,
     serverRunning: true,
-    abouts: const {'mom': 'Camp kitchen manager'},
+    abouts: const {_momId: 'Camp kitchen manager'},
     myAbout: 'Trail scout',
     profileDone: true,
   );
@@ -361,9 +362,11 @@ Future<void> _shoot(WidgetTester tester, _Device device, String name, Widget scr
   tester.view.devicePixelRatio = device.ratio;
   addTearDown(tester.view.reset);
 
+  // Tests draw shadows as solid black outlines; real shadows for the screenshots (reset at the end).
+  debugDisableShadows = false;
   // Phones are touch devices: no keyboard focus rings.
   FocusManager.instance.highlightStrategy = FocusHighlightStrategy.alwaysTouch;
-  final photoPath = demo.conversations['mom']!.messages.firstWhere((m) => m.imagePath != null).imagePath!;
+  final photoPath = demo.conversations[_momId]!.messages.firstWhere((m) => m.imagePath != null).imagePath!;
   imageCache.putIfAbsent(
     FileImage(File(photoPath)),
     () => OneFrameImageStreamCompleter(SynchronousFuture(ImageInfo(image: _photoImage.clone()))),
@@ -414,8 +417,6 @@ Future<void> _shoot(WidgetTester tester, _Device device, String name, Widget scr
 
   // Put the cursor away (a real phone shows no text cursor until you tap a field).
   FocusManager.instance.primaryFocus?.unfocus();
-  // Tests draw shadows as solid black outlines; render real shadows for the screenshot.
-  debugDisableShadows = false;
   await tester.pump(const Duration(milliseconds: 300));
 
   // Capture at the device's real pixel density (store sizes).
@@ -463,7 +464,7 @@ void main() {
       });
 
       testWidgets('02 chat', timeout: const Timeout(Duration(minutes: 2)), (tester) async {
-        await _shoot(tester, device, '02_chat', const ChatPage(peerId: 'mom'), _demoState(photo));
+        await _shoot(tester, device, '02_chat', const ChatPage(peerId: _momId), _demoState(photo));
       });
 
       testWidgets('03 group', timeout: const Timeout(Duration(minutes: 2)), (tester) async {
@@ -471,7 +472,7 @@ void main() {
       });
 
       testWidgets('04 verify', timeout: const Timeout(Duration(minutes: 2)), (tester) async {
-        await _shoot(tester, device, '04_verify', const ContactInfoPage(peerId: 'mom'), _demoState(photo));
+        await _shoot(tester, device, '04_verify', const ContactInfoPage(peerId: _momId), _demoState(photo));
       });
 
       testWidgets('05 start network', timeout: const Timeout(Duration(minutes: 2)), (tester) async {
