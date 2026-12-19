@@ -149,37 +149,77 @@ Got dependencies in `/home/runner/work/localsend/localsend`!
 141 packages have newer versions incompatible with dependency constraints.
 Try `flutter pub outdated` for more information.
 
-✅ ios_6.9in_1320x2868 01 chats
+::group::✅ ios_6.9in_1320x2868 01 chats
+Saved screenshots/goldens/ios_6.9in_1320x2868/01_chats.png (1320x2868)
+::endgroup::
 ::group::✅ ios_6.9in_1320x2868 02 chat
-Photo not ready for 02_chat: TimeoutException after 0:00:08.000000: Future not completed
+Saved screenshots/goldens/ios_6.9in_1320x2868/02_chat.png (1320x2868)
 ::endgroup::
-✅ ios_6.9in_1320x2868 03 group
-✅ ios_6.9in_1320x2868 04 verify
-✅ ios_6.9in_1320x2868 05 start network
-✅ ios_6.9in_1320x2868 06 profile
-✅ ios_ipad_13in_2064x2752 01 chats
+::group::✅ ios_6.9in_1320x2868 03 group
+Saved screenshots/goldens/ios_6.9in_1320x2868/03_group.png (1320x2868)
+::endgroup::
+::group::✅ ios_6.9in_1320x2868 04 verify
+Saved screenshots/goldens/ios_6.9in_1320x2868/04_verify.png (1320x2868)
+::endgroup::
+::group::✅ ios_6.9in_1320x2868 05 start network
+Saved screenshots/goldens/ios_6.9in_1320x2868/05_start_network.png (1320x2868)
+::endgroup::
+::group::✅ ios_6.9in_1320x2868 06 profile
+Saved screenshots/goldens/ios_6.9in_1320x2868/06_profile.png (1320x2868)
+::endgroup::
+::group::✅ ios_ipad_13in_2064x2752 01 chats
+Saved screenshots/goldens/ios_ipad_13in_2064x2752/01_chats.png (2064x2752)
+::endgroup::
 ::group::✅ ios_ipad_13in_2064x2752 02 chat
-Photo not ready for 02_chat: TimeoutException after 0:00:08.000000: Future not completed
+Saved screenshots/goldens/ios_ipad_13in_2064x2752/02_chat.png (2064x2752)
 ::endgroup::
-✅ ios_ipad_13in_2064x2752 03 group
-✅ ios_ipad_13in_2064x2752 04 verify
-✅ ios_ipad_13in_2064x2752 05 start network
-✅ ios_ipad_13in_2064x2752 06 profile
-✅ android_phone_1080x2400 01 chats
+::group::✅ ios_ipad_13in_2064x2752 03 group
+Saved screenshots/goldens/ios_ipad_13in_2064x2752/03_group.png (2064x2752)
+::endgroup::
+::group::✅ ios_ipad_13in_2064x2752 04 verify
+Saved screenshots/goldens/ios_ipad_13in_2064x2752/04_verify.png (2064x2752)
+::endgroup::
+::group::✅ ios_ipad_13in_2064x2752 05 start network
+Saved screenshots/goldens/ios_ipad_13in_2064x2752/05_start_network.png (2064x2752)
+::endgroup::
+::group::✅ ios_ipad_13in_2064x2752 06 profile
+Saved screenshots/goldens/ios_ipad_13in_2064x2752/06_profile.png (2064x2752)
+::endgroup::
+::group::✅ android_phone_1080x2400 01 chats
+Saved screenshots/goldens/android_phone_1080x2400/01_chats.png (1080x2400)
+::endgroup::
 ::group::✅ android_phone_1080x2400 02 chat
-Photo not ready for 02_chat: TimeoutException after 0:00:08.000000: Future not completed
+Saved screenshots/goldens/android_phone_1080x2400/02_chat.png (1080x2400)
 ::endgroup::
-✅ android_phone_1080x2400 03 group
-✅ android_phone_1080x2400 04 verify
-✅ android_phone_1080x2400 05 start network
-✅ android_phone_1080x2400 06 profile
-✅ android_tablet_1600x2560 01 chats
+::group::✅ android_phone_1080x2400 03 group
+Saved screenshots/goldens/android_phone_1080x2400/03_group.png (1080x2400)
+::endgroup::
+::group::✅ android_phone_1080x2400 04 verify
+Saved screenshots/goldens/android_phone_1080x2400/04_verify.png (1080x2400)
+::endgroup::
+::group::✅ android_phone_1080x2400 05 start network
+Saved screenshots/goldens/android_phone_1080x2400/05_start_network.png (1080x2400)
+::endgroup::
+::group::✅ android_phone_1080x2400 06 profile
+Saved screenshots/goldens/android_phone_1080x2400/06_profile.png (1080x2400)
+::endgroup::
+::group::✅ android_tablet_1600x2560 01 chats
+Saved screenshots/goldens/android_tablet_1600x2560/01_chats.png (1600x2560)
+::endgroup::
 ::group::✅ android_tablet_1600x2560 02 chat
-Photo not ready for 02_chat: TimeoutException after 0:00:08.000000: Future not completed
+Saved screenshots/goldens/android_tablet_1600x2560/02_chat.png (1600x2560)
 ::endgroup::
-✅ android_tablet_1600x2560 03 group
-✅ android_tablet_1600x2560 04 verify
-✅ android_tablet_1600x2560 05 start network
-✅ android_tablet_1600x2560 06 profile
+::group::✅ android_tablet_1600x2560 03 group
+Saved screenshots/goldens/android_tablet_1600x2560/03_group.png (1600x2560)
+::endgroup::
+::group::✅ android_tablet_1600x2560 04 verify
+Saved screenshots/goldens/android_tablet_1600x2560/04_verify.png (1600x2560)
+::endgroup::
+::group::✅ android_tablet_1600x2560 05 start network
+Saved screenshots/goldens/android_tablet_1600x2560/05_start_network.png (1600x2560)
+::endgroup::
+::group::✅ android_tablet_1600x2560 06 profile
+Saved screenshots/goldens/android_tablet_1600x2560/06_profile.png (1600x2560)
+::endgroup::
 
 🎉 24 tests passed.
