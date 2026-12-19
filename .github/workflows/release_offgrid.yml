@@ -48,12 +48,15 @@ jobs:
           KEY_ALIAS: ${{ secrets.OFFGRID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.OFFGRID_KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > app/android/app/upload-keystore.jks
+          # Tolerate line breaks or spaces that sneak in when pasting the base64 text.
+          echo "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > app/android/app/upload-keystore.jks
+          # key.properties is a Java properties file: backslashes must be escaped.
+          esc() { printf '%s' "$1" | sed 's/\\/\\\\/g'; }
           {
             echo "storeFile=upload-keystore.jks"
-            echo "storePassword=$STORE_PASSWORD"
-            echo "keyAlias=$KEY_ALIAS"
-            echo "keyPassword=$KEY_PASSWORD"
+            echo "storePassword=$(esc "$STORE_PASSWORD")"
+            echo "keyAlias=$(esc "$KEY_ALIAS")"
+            echo "keyPassword=$(esc "$KEY_PASSWORD")"
           } > app/android/key.properties
 
       - name: Set up JDK 21
@@ -62,6 +65,33 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+
+      - name: Check keystore, passwords and alias (fails fast)
+        if: env.HAS_KEY == 'true'
+        env:
+          STORE_PASSWORD: ${{ secrets.OFFGRID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.OFFGRID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.OFFGRID_KEY_PASSWORD }}
+        run: |
+          KS=app/android/app/upload-keystore.jks
+          if ! keytool -list -keystore "$KS" -storepass "$STORE_PASSWORD" > /dev/null 2>&1; then
+            echo "::error::OFFGRID_KEYSTORE_PASSWORD does not open the keystore (or OFFGRID_UPLOAD_KEYSTORE_BASE64 is not the right .jks file)."
+            exit 1
+          fi
+          echo "Keystore password OK. Aliases in this keystore:"
+          keytool -list -keystore "$KS" -storepass "$STORE_PASSWORD" | grep -i "entry" || true
+          if ! keytool -list -keystore "$KS" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::OFFGRID_KEY_ALIAS is not in this keystore. Use one of the aliases listed above."
+            exit 1
+          fi
+          echo "Key alias OK."
+          # Signing a throwaway file proves the key password is right too.
+          echo test > /tmp/t.txt && (cd /tmp && zip -q t.zip t.txt)
+          if ! jarsigner -keystore "$KS" -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" /tmp/t.zip "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::OFFGRID_KEY_PASSWORD is wrong for that alias."
+            exit 1
+          fi
+          echo "Key password OK."
 
       - name: Install Flutter
         if: env.HAS_KEY == 'true'
