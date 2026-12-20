@@ -85,6 +85,7 @@ jobs:
           xcodebuild -workspace Runner.xcworkspace -scheme Runner -configuration Release \
             -archivePath "$RUNNER_TEMP/Offgrid.xcarchive" -destination 'generic/platform=iOS' \
             DEVELOPMENT_TEAM="$TEAM" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            FLUTTER_BUILD_NAME="$BUILD_NAME" FLUTTER_BUILD_NUMBER="${{ github.run_number }}" \
             archive > "$RUNNER_TEMP/archive.log" 2>&1 || {
               grep -E "error:|error -" "$RUNNER_TEMP/archive.log" | sort -u | head -25 | while IFS= read -r l; do echo "::error::$l"; done
               tail -60 "$RUNNER_TEMP/archive.log"; exit 1; }
@@ -96,6 +97,9 @@ jobs:
           done
           codesign -f -s - --entitlements Runner/Runner.entitlements "$APP"
           codesign -d --entitlements - "$APP" 2>/dev/null | head -20
+          for pl in "$APP/Info.plist" "$APP"/PlugIns/*.appex/Info.plist; do
+            echo "$pl: $(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$pl") ($(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$pl")) min iOS $(/usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$pl")"
+          done
 
       - name: Export and upload to App Store Connect
         working-directory: app/ios
