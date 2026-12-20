@@ -24,7 +24,7 @@ on:
 
 env:
   FLUTTER_VERSION: "3.41.9"
-  BUILD_NAME: "1.0.0"
+  BUILD_NAME: "1.0.1"
 
 jobs:
   testflight:
