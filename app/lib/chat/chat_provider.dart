@@ -48,6 +48,7 @@ class ChatService extends Notifier<ChatState> {
   final _resendingTo = <String>{};
   RawDatagramSocket? _udp;
   Timer? _presenceTimer;
+  AppLifecycleListener? _lifecycle;
   bool _sweeping = false;
 
   /// The chat currently on screen, so it does not also raise a notification.
@@ -86,6 +87,9 @@ class ChatService extends Notifier<ChatState> {
       _starting = null;
       return;
     }
+    // iOS takes the listening sockets away while the app is in the background, without telling Dart.
+    // Outgoing messages keep working but nothing can reach us, so reopen them every time we come back.
+    _lifecycle ??= AppLifecycleListener(onResume: () => unawaited(_onResume()));
     if (_server != null) {
       return;
     }
@@ -107,6 +111,9 @@ class ChatService extends Notifier<ChatState> {
         onError: (Object e) => _logger.warning('Chat server error: $e'),
         onDone: () {
           // The OS closed the socket (e.g. network change): allow a restart.
+          if (!identical(_server, server)) {
+            return; // An old server closing after we already reopened.
+          }
           _server = null;
           _starting = null;
           state = state.copyWith(serverRunning: false);
@@ -117,6 +124,34 @@ class ChatService extends Notifier<ChatState> {
       _logger.severe(startError);
       _starting = null;
     }
+  }
+
+  Future<void> _onResume() async {
+    if (Platform.isIOS) {
+      await _reopenSockets();
+    } else if (_server == null) {
+      _starting = null;
+      await start();
+    }
+    unawaited(discover(full: false));
+  }
+
+  /// Closes and reopens the chat server and the announcement socket.
+  Future<void> _reopenSockets() async {
+    final oldServer = _server;
+    final oldUdp = _udp;
+    _server = null;
+    _udp = null;
+    _starting = null;
+    try {
+      await oldServer?.close(force: true);
+    } catch (_) {}
+    try {
+      oldUdp?.close();
+    } catch (_) {}
+    state = state.copyWith(serverRunning: false);
+    _logger.info('Reopening chat sockets after resume');
+    await start();
   }
 
   /// Checks whether a Offgrid device answers at [host].
