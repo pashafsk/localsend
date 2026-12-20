@@ -5,13 +5,7 @@ name: Build Offgrid APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: [family-chat]
-    # Docs, store assets and screenshot runs don't need a new app build.
-    paths-ignore:
-      - 'docs/**'
-      - 'app/screenshots/**'
-      - '.github/workflows/store_screenshots.yml'
+  # Manual only: release_offgrid.yml builds the APK and AAB.
 
 env:
   FLUTTER_VERSION: "3.41.9"

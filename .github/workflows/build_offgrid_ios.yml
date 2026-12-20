@@ -6,13 +6,7 @@ name: Build Offgrid iOS (compile check)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [family-chat]
-    # Docs, store assets and screenshot runs don't need a new app build.
-    paths-ignore:
-      - 'docs/**'
-      - 'app/screenshots/**'
-      - '.github/workflows/store_screenshots.yml'
+  # Manual only: TestFlight workflow builds iOS for real now.
 
 env:
   FLUTTER_VERSION: "3.41.9"
